@@ -1,15 +1,15 @@
 # Releasing Grindvakt
 
-Releases use the shared WeirdBrains release script, vendored from
+Releases use the shared WeirdBrains release tool `weirdnet-release` (Rust), vendored from
 [weirdnet-project-helpers](https://github.com/WeirdBrains/weirdnet-project-helpers) as
-`scripts/weirdnet_release.py` and configured by `release.toml`. Don't edit the vendored copy:
-change it upstream, re-vendor it with `vendor.py` and update the `helpers` pin.
+`scripts/weirdnet-release/` (run it with `scripts/weirdnet-release/run`) and configured by `release.toml`.
+Don't edit the vendored copy: change it upstream, re-vendor it with `weirdnet-vendor` and update the `helpers` pin.
 
 ```bash
-python3 scripts/weirdnet_release.py validate          # check release.toml; change nothing
-python3 scripts/weirdnet_release.py --patch --dry-run # print every step and diff
-python3 scripts/weirdnet_release.py --patch --yes     # or --minor (the default), --major, --version X.Y.Z
-python3 scripts/weirdnet_release.py assets X.Y.Z      # after the Release workflow: all installers attached
+scripts/weirdnet-release/run validate          # check release.toml; change nothing
+scripts/weirdnet-release/run --patch --dry-run # print every step and diff
+scripts/weirdnet-release/run --patch --yes     # or --minor (the default), --major, --version X.Y.Z
+scripts/weirdnet-release/run assets X.Y.Z      # after the Release workflow: all installers attached
 ```
 
 Build in a scratch checkout (set `CARGO_TARGET_DIR` outside the repo), on a clean `main` that is
@@ -25,7 +25,7 @@ override. Every app release needs the matching crate published first, even when 
 not change:
 
 1. In grindvakt-core: write its `## [Unreleased]` notes and run
-   `python3 scripts/weirdnet_release.py --version X.Y.Z --yes` (same script, its own
+   `scripts/weirdnet-release/run --version X.Y.Z --yes` (same script, its own
    `release.toml`). It runs the crate's gates, commits `release: vX.Y.Z`, tags, pushes code and
    tag in one atomic push, then runs `cargo publish`.
 2. In this repo: run the script with the bump that lands on X.Y.Z. The `[[requires]]` entry for

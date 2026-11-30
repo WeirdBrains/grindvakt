@@ -1,12 +1,12 @@
 # Grindvakt release config for the shared WeirdBrains release script
-# (scripts/weirdnet_release.py, vendored from weirdnet-project-helpers). See docs/RELEASES.md.
-helpers = "0.2.0"
+# (scripts/weirdnet-release/run, vendored from weirdnet-project-helpers). See docs/RELEASES.md.
+helpers = "0.5.0"
 project = "grindvakt"
 next = [
   "watch the Release workflow: gh run list -R WeirdBrains/grindvakt --workflow release.yml -L 1",
-  "check the installers: python3 scripts/weirdnet_release.py assets {version}",
-  "packaging/arch/grindvakt-bin/PKGBUILD: pkgver={version}, the sha256sums (SHA256SUMS, LICENSE and README.md of the tag); python3 scripts/weirdnet_release.py taur-srcinfo packaging/arch/grindvakt-bin; commit and push",
-  "python3 scripts/weirdnet_release.py taur {version} --dry-run, then without --dry-run",
+  "check the installers: scripts/weirdnet-release/run assets {version}",
+  "packaging/arch/grindvakt-bin/PKGBUILD: pkgver={version}, the sha256sums (SHA256SUMS, LICENSE and README.md of the tag); scripts/weirdnet-release/run taur-srcinfo packaging/arch/grindvakt-bin; commit and push",
+  "scripts/weirdnet-release/run taur {version} --dry-run, then without --dry-run",
 ]
 
 [[files]]

@@ -35,15 +35,15 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Check release.toml (shared release script)
-        shell: bash
-        run: python3 scripts/weirdnet_release.py validate
-
       - name: Setup Rust 1.99.1 with fmt/clippy
         shell: bash
         run: |
           rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy
           rustup default 1.99.1
+
+      - name: Check release.toml (shared release script)
+        shell: bash
+        run: scripts/weirdnet-release/run validate
 
       - name: Resolve release tag
         id: ver
