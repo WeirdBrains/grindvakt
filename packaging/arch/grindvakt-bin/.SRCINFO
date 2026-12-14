@@ -1,19 +1,19 @@
 pkgbase = grindvakt-bin
 	pkgdesc = User-mode dynamic DNS updater for DNSimple and DigitalOcean (secure local vault; systemd --user), prebuilt
-	pkgver = 2.0.3
+	pkgver = 2.0.4
 	pkgrel = 1
 	url = https://github.com/WeirdBrains/grindvakt
 	arch = x86_64
 	license = BSD-3-Clause
 	provides = grindvakt
 	conflicts = grindvakt
-	noextract = grindvakt-2.0.3-x86_64-musl.tar.gz
+	noextract = grindvakt-2.0.4-x86_64-musl.tar.gz
 	options = !strip
 	options = !debug
-	source = grindvakt-2.0.3-x86_64-musl.tar.gz::https://github.com/WeirdBrains/grindvakt/releases/download/v2.0.3/grindvakt-x86_64-musl.tar.gz
-	source = LICENSE-2.0.3::https://github.com/WeirdBrains/grindvakt/raw/v2.0.3/LICENSE
-	source = README-2.0.3.md::https://github.com/WeirdBrains/grindvakt/raw/v2.0.3/README.md
-	sha256sums = f24ff2622df777756ab92167406354807925a5916daa6201b9076c6058c6d5e7
+	source = grindvakt-2.0.4-x86_64-musl.tar.gz::https://github.com/WeirdBrains/grindvakt/releases/download/v2.0.4/grindvakt-x86_64-musl.tar.gz
+	source = LICENSE-2.0.4::https://github.com/WeirdBrains/grindvakt/raw/v2.0.4/LICENSE
+	source = README-2.0.4.md::https://github.com/WeirdBrains/grindvakt/raw/v2.0.4/README.md
+	sha256sums = 176c1764f0c49a2aeea8bcb6a89bce392f4625fa17637867e4f6fbbaa6ae78a3
 	sha256sums = 98122f08aae8ece54b31e2f5a574a7c59392a90233e4d3156df122045149f13b
 	sha256sums = 99b9feb7d876f7022e2976258f76809436b85a7d8b2ebbbf5637e11c4c5493df
 

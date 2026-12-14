@@ -2,6 +2,12 @@
 
 A running log of finished work, newest first. Each entry says what changed, the commits, the checks run, what was not tested, what is left and what is next.
 
+## 2026-12-14: 2.0.4 published, TAUR recipe bumped
+
+**What changed**: the v2.0.4 release workflow passed on Linux, macOS and Windows and published the release; `weirdnet_release.py assets 2.0.4` reports every installer present (musl tarball, deb, rpm, pkg.tar.zst, SHA256SUMS, macOS arm64 pkg + sha256, Windows MSI + sha256). The site deploy for the release push passed and shows v2.0.4 download links. The TAUR recipe `packaging/arch/grindvakt-bin` is bumped to 2.0.4-1: the tarball sha256 matches the release's SHA256SUMS and the download; LICENSE and README.md sums are unchanged and match the v2.0.4 tag; `.SRCINFO` regenerated; `taur-check 2.0.4` says ready.
+
+**Commits**: this commit (recipe and handoff). **Checks run**: assets, taur-check, sums against the downloads, live site links. **Not tested**: installing the package on Arch. **What's left**: publish the recipe with `taur 2.0.4` (dry run, then for real). **Next**: AAAA records.
+
 ## 2026-12-14: 2.0.4 dependency update
 
 **What changed**: grindvakt-core pinned to `=2.0.4` (its own dependency update, published first) and `cargo update`. Yanked lockfile entries fixed: serde/serde_core/serde_derive 1.0.229 to 1.0.230, pin-project-lite 0.2.17 to 0.2.19, weirdnet-keys 0.1.0 to 0.1.2, weirdnet-schemes 0.1.0 to 0.1.1 (no yanked crates left, checked against the crates.io index). Major bumps: `windows` 0.58 to 0.101 (`src/winutil.rs`: `LocalFree` takes `Option<HLOCAL>`), `windows-service` 0.7 to 0.8, `directories` 5 to 6, `sha2` 0.10 to 0.11 (macOS Keychain account id; same digest). Site: `dart pub upgrade` within the existing constraints (9 transitive updates such as archive 4.7.1, http 1.7.0, html 0.15.8). Skipped: build_runner 2.17 (needs `build` 5, which jaspr_builder 0.23.5 does not allow), build_web_compilers 4.10 (needs Dart 3.14; the Pages workflow pins 3.13.7) and lints 6 (new lint infos only, nothing to gain before jaspr moves).
