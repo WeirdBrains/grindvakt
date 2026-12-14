@@ -916,7 +916,10 @@ mod tests {
         let paths = paths_in(tmp.path());
         store_unattended_keychain_dek_scoped(&paths, b"short", Some(&kc)).unwrap();
         let err = try_unattended_keychain_dek_scoped(&paths, Some(&[kc])).unwrap_err();
-        assert!(err.to_string().contains("credential in the macOS Keychain is damaged"));
+        assert!(
+            err.to_string()
+                .contains("credential in the macOS Keychain is damaged")
+        );
     }
 
     #[cfg(target_os = "linux")]
