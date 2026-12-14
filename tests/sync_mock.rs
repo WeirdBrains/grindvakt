@@ -490,7 +490,11 @@ async fn record_remove_with_duplicates_deletes_nothing() {
 const V1: &str = "provider = \"digitalocean\"\nzone = \"example.com\"\nname = \"home\"\nttl = 300\n\n[schedule]\ninterval_secs = 300\n";
 
 fn paths_with(tmp: &TempDir, text: &str) -> ConfigPaths {
-    let paths = ConfigPaths::resolve(Some(tmp.path())).unwrap();
+    // A data dir of its own, created the way the app creates it (private under the platform's
+    // policy; on Windows the temp dir itself does not have the protected permissions).
+    let dir = tmp.path().join("data");
+    grindvakt::fsutil::ensure_dir_0700(&dir).unwrap();
+    let paths = ConfigPaths::resolve(Some(&dir)).unwrap();
     std::fs::write(&paths.config_file, text).unwrap();
     paths
 }

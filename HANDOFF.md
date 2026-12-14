@@ -2,6 +2,14 @@
 
 A running log of finished work, newest first. Each entry says what changed, the commits, the checks run, what was not tested, what is left and what is next.
 
+## 2026-12-14: 2.0.1, the 2.0.0 release finished
+
+**What changed**: the v2.0.0 tag was pushed but its release workflow failed in the Windows quality gate: `the_first_edit_backs_up_and_rewrites_a_1x_config_once` (Windows only in effect) wrote into the runner's temp folder, which lacks the protected permissions Grindvakt requires of its data dir on Windows. The Linux and macOS jobs passed and the publish step was skipped, so no 2.0.0 installers exist. The test now creates its own data dir with `fsutil::ensure_dir_0700`; no product code changed. Tags never move, so this ships as 2.0.1 (grindvakt-core 2.0.1, a no-code lockstep bump, is on crates.io). Everything in the 2.0.0 entry below ships in 2.0.1.
+
+**Commits**: the test, changelog and handoff commit, then `release: v2.0.1` (tag v2.0.1), same push.
+
+**Checks run**: the release script's fmt, clippy, tests and release build on Linux; `tests/sync_mock.rs` re-run on the Windows VM (16 pass) before tagging; then the release workflow's gates. **Not tested**: see the 2.0.0 entry. **Next**: when a test touches the data dir, make it create one with `ensure_dir_0700`; Windows requires a protected DACL.
+
 ## 2026-12-14: 2.0.0, many records in one setup
 
 **What changed**
