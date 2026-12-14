@@ -6,6 +6,8 @@ All notable changes to Grindvakt are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.1] - 2026-12-14
+
 ### Changed
 
 - Errors are printed as plain sentences instead of "grindvakt failed" with a "Caused by" list: one line saying what Grindvakt could not do (for example "Grindvakt could not update the A record for www.example.com."), then the reason and what to do next, such as which records to delete at the provider when there are duplicates. Messages from settings, the vault and password prompts, the public IP lookup, the schedule, the systemd, launchd and Windows services and DigitalOcean and DNSimple failures were all rewritten the same way. Secrets never appear in them.
