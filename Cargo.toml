@@ -1,6 +1,6 @@
 [package]
 name = "grindvakt"
-version = "2.0.1"
+version = "2.0.2"
 edition = "2024"
 rust-version = "1.99"
 description = "Grindvakt — a user-mode DNS updater for DNSimple and DigitalOcean: many A and CNAME records, a secure local vault and a systemd user timer"
@@ -44,7 +44,7 @@ assets = [
 [dependencies]
 # The DNS engine, vault format and private-file handling. Always the exact version that matches
 # this release (lockstep; see docs/RELEASES.md) and always from crates.io.
-grindvakt-core = { version = "=2.0.1", features = ["vault", "standalone", "weirdnet"] }
+grindvakt-core = { version = "=2.0.2", features = ["vault", "standalone", "weirdnet"] }
 anyhow = "1.0"
 serde_json = "1.0"
 tokio = { version = "1.41", features = ["rt-multi-thread", "macros", "time", "fs", "process", "signal", "sync", "io-util"] }
