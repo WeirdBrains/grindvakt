@@ -6,6 +6,8 @@ All notable changes to Grindvakt are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-14
+
 ### Added
 
 - Many records in one setup. `config.toml` lists records in `[[records]]` tables, each with a `name` and a `type` (`a` or `cname`, with a `target` or `weirdnet_link`); `zone`, `provider` and `ttl` are optional per record and fall back to the top-level defaults. DigitalOcean and DNSimple records can be mixed, across any number of zones.
