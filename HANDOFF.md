@@ -2,6 +2,18 @@
 
 A running log of finished work, newest first. Each entry says what changed, the commits, the checks run, what was not tested, what is left and what is next.
 
+## 2026-12-14: 2.0.4 dependency update
+
+**What changed**: grindvakt-core pinned to `=2.0.4` (its own dependency update, published first) and `cargo update`. Yanked lockfile entries fixed: serde/serde_core/serde_derive 1.0.229 to 1.0.230, pin-project-lite 0.2.17 to 0.2.19, weirdnet-keys 0.1.0 to 0.1.2, weirdnet-schemes 0.1.0 to 0.1.1 (no yanked crates left, checked against the crates.io index). Major bumps: `windows` 0.58 to 0.101 (`src/winutil.rs`: `LocalFree` takes `Option<HLOCAL>`), `windows-service` 0.7 to 0.8, `directories` 5 to 6, `sha2` 0.10 to 0.11 (macOS Keychain account id; same digest). Site: `dart pub upgrade` within the existing constraints (9 transitive updates such as archive 4.7.1, http 1.7.0, html 0.15.8). Skipped: build_runner 2.17 (needs `build` 5, which jaspr_builder 0.23.5 does not allow), build_web_compilers 4.10 (needs Dart 3.14; the Pages workflow pins 3.13.7) and lints 6 (new lint infos only, nothing to gain before jaspr moves).
+
+**Commits**: the `deps: update dependencies` commit with this entry, then `release: v2.0.4` (tag v2.0.4).
+
+**Checks run**: Linux: fmt, `cargo check --all-targets --locked`, clippy -D warnings with all features, all tests, release build, plus the release script's checks. Windows VM: exactly the release workflow's Windows gate (fmt check, `cargo check --all-targets --locked`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo test --all --all-features --locked`) and `cargo build --release --locked`. macOS: fmt, clippy -D warnings with all targets and features, the macOS launchd render tests and the Keychain account-id test. Site: `jaspr build` with Dart 3.13.7 before and after the update gives an identical index.html.
+
+**Not tested**: the isolated-Keychain test on macOS (left to the release workflow, to avoid Keychain activity on a desktop Mac); a real service install on any platform; live DigitalOcean and DNSimple (mocks only).
+
+**What's left / next**: watch the release workflow, check assets, bump the TAUR recipe to 2.0.4 and publish it.
+
 ## 2026-12-14: TAUR grindvakt-bin 2.0.3-1 published
 
 **What changed**: the recipe from the previous entry is on TAUR. `weirdnet_release.py taur 2.0.3 --dry-run` passed (recipe ok, release files match the PKGBUILD's sha256sums, archive with PKGBUILD and .SRCINFO, taurctl account verified; TAUR had 1.3.2-1), then the real run uploaded it to the WeirdBrains org and reported "TAUR has grindvakt-bin 2.0.3-1".

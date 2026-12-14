@@ -44,12 +44,12 @@ assets = [
 [dependencies]
 # The DNS engine, vault format and private-file handling. Always the exact version that matches
 # this release (lockstep; see docs/RELEASES.md) and always from crates.io.
-grindvakt-core = { version = "=2.0.3", features = ["vault", "standalone", "weirdnet"] }
+grindvakt-core = { version = "=2.0.4", features = ["vault", "standalone", "weirdnet"] }
 anyhow = "1.0"
 serde_json = "1.0"
 tokio = { version = "1.41", features = ["rt-multi-thread", "macros", "time", "fs", "process", "signal", "sync", "io-util"] }
 clap = { version = "4.5", features = ["derive", "env"] }
-directories = "5.0"
+directories = "6.0"
 secrecy = "0.10"
 rpassword = "7.3"
 tracing = "0.1"
@@ -58,12 +58,12 @@ chrono = { version = "0.4", default-features = false, features = ["alloc", "cloc
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"
-sha2 = "0.10"
+sha2 = "0.11"
 libc = "0.2"
 
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.58", features = [
+windows = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Security_Cryptography",
@@ -75,7 +75,7 @@ windows = { version = "0.58", features = [
   "Win32_System_EventLog",
   "Win32_Storage_FileSystem",
 ] }
-windows-service = "0.7"
+windows-service = "0.8"
 widestring = "1.1"
 
 [dev-dependencies]
