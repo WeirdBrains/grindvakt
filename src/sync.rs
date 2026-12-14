@@ -19,7 +19,7 @@ pub async fn sync_record(
     match grindvakt_core::sync::sync_once(cfg, &provider, ip, mode).await {
         Ok(outcome) => Ok(outcome),
         Err(grindvakt_core::Error::Ambiguous(reason)) => {
-            bail!("Refusing to modify records due to ambiguity: {reason}")
+            bail!("{reason}")
         }
         Err(e) => Err(e.into()),
     }
@@ -36,7 +36,7 @@ pub async fn sync_cname(
     match grindvakt_core::sync::sync_cname_once(cfg, &provider, mode).await {
         Ok(outcome) => Ok(outcome),
         Err(grindvakt_core::Error::Ambiguous(reason)) => {
-            bail!("Refusing to modify records due to ambiguity: {reason}")
+            bail!("{reason}")
         }
         Err(e) => Err(e.into()),
     }

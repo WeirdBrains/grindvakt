@@ -83,7 +83,8 @@ impl Init {
         let paths = ConfigPaths::resolve(self.common.data_dir.as_deref())?;
         config::ensure_data_dir(&paths)?;
         let mut cfg = if let Some(p) = self.from {
-            config::read_config(&p).context("failed to read seed config")?
+            config::read_config(&p)
+                .context("Grindvakt could not read the settings file given with --from.")?
         } else {
             AppConfig::default()
         };
@@ -110,7 +111,8 @@ pub struct Sync {
 impl Sync {
     pub async fn run(self) -> Result<()> {
         let paths = ConfigPaths::resolve(self.common.data_dir.as_deref())?;
-        let cfg = config::load_or_init_config(&paths).context("load config")?;
+        let cfg = config::load_or_init_config(&paths)
+            .context("Grindvakt could not load its settings.")?;
         // Prevent concurrent runs (service/manual overlap)
         let _lock =
             crate::lock::SingleInstanceLock::acquire(&format!("sync-{}", cfg.record_fqdn()))?;
@@ -130,16 +132,25 @@ impl Sync {
         match cfg.record {
             RecordType::A => {
                 let consensus = PublicIpConsensus::default();
-                let ip = consensus.resolve().await.context("resolve public IPv4")?;
-                let outcome = sync_record(&cfg, &token, ip, mode)
+                let ip = consensus
+                    .resolve()
                     .await
-                    .context("sync dns record")?;
+                    .context("Grindvakt could not find this computer's public IPv4 address.")?;
+                let outcome = sync_record(&cfg, &token, ip, mode).await.with_context(|| {
+                    format!(
+                        "Grindvakt could not update the A record for {}.",
+                        cfg.record_fqdn()
+                    )
+                })?;
                 info!("{outcome}");
             }
             RecordType::Cname => {
-                let outcome = sync_cname(&cfg, &token, mode)
-                    .await
-                    .context("sync dns record")?;
+                let outcome = sync_cname(&cfg, &token, mode).await.with_context(|| {
+                    format!(
+                        "Grindvakt could not update the CNAME record for {}.",
+                        cfg.record_fqdn()
+                    )
+                })?;
                 info!("{outcome}");
             }
         }
@@ -319,7 +330,7 @@ impl PrintService {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         let cfg = config::load_or_init_config(&paths)?;
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        let exe = std::env::current_exe().context("resolve current executable")?;
+        let exe = std::env::current_exe().context("Grindvakt could not tell where its own program file is, so it cannot set up the service.")?;
         #[cfg(target_os = "linux")]
         {
             let rendered = crate::service::render_units_with(&cfg, &exe, &paths.data_dir)?;
@@ -348,7 +359,7 @@ impl InstallService {
     pub async fn run(self) -> Result<()> {
         let paths = ConfigPaths::resolve(self.common.data_dir.as_deref())?;
         let _cfg = config::load_or_init_config(&paths)?;
-        let exe = std::env::current_exe().context("resolve current executable")?;
+        let exe = std::env::current_exe().context("Grindvakt could not tell where its own program file is, so it cannot set up the service.")?;
         InstallUnits::new()
             .install(&_cfg, &exe, &paths.data_dir)
             .await

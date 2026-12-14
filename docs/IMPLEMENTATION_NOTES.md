@@ -51,3 +51,4 @@ Notes
 - DigitalOcean v2 API used: `GET/POST/PATCH /v2/domains/:domain/records`. Pagination is page-based and we do not follow off-host next links; a hard cap of 50 pages prevents unbounded scans.
 - TTL enforces min 60; default 300.
 
+- Errors are shown by `report::render`: one sentence for what Grindvakt could not do, then the reason as its own paragraph (no "Caused by" list). The wording of provider, settings, vault and IP errors comes from grindvakt-core; the app adds context sentences naming the record or file.

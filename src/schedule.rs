@@ -13,25 +13,34 @@ pub fn validate_schedule_windows(cfg: &AppConfig) -> Result<()> {
     let cal_opt = cfg.schedule.calendar.as_ref();
     let int_opt = cfg.schedule.interval_secs;
     if cal_opt.is_some() && int_opt.is_some() {
-        bail!("schedule must not set both calendar and interval_secs");
+        bail!(
+            "The [schedule] section of the settings sets both calendar and interval_secs; keep only one of them."
+        );
     }
     // Reject raw calendar containing newline/'%' or overly long
     if let Some(raw) = cal_opt {
         if raw.contains('\n') || raw.contains('%') || raw.len() > 256 {
-            bail!("invalid calendar expression");
+            bail!(
+                "The schedule calendar is not valid (it must be a single short line without line breaks or %)."
+            );
         }
         let t = raw.trim().to_lowercase();
         match t.as_str() {
             "daily" | "hourly" | "*:0/10" => Ok(()),
-            other => bail!("unsupported calendar expression: {}", other),
+            other => bail!(
+                "The schedule calendar {:?} is not supported here; use \"hourly\", \"daily\" or \"*:0/10\".",
+                other
+            ),
         }
     } else if let Some(secs) = int_opt {
         if secs < 60 {
-            bail!("interval_secs must be >= 60");
+            bail!("The schedule interval_secs must be at least 60 seconds.");
         }
         Ok(())
     } else {
-        bail!("schedule must set either calendar or interval_secs");
+        bail!(
+            "The [schedule] section of the settings must set either calendar or interval_secs so Grindvakt knows how often to run."
+        );
     }
 }
 /// How long to wait before the next run: the interval (at least 60 s), or until the next
@@ -79,7 +88,10 @@ pub fn compute_wait(now: std::time::SystemTime, cfg: &AppConfig) -> Result<Durat
             }
             other => {
                 // Reject unsupported calendars explicitly
-                bail!("unsupported calendar expression: {}", other);
+                bail!(
+                    "The schedule calendar {:?} is not supported here; use \"hourly\", \"daily\" or \"*:0/10\".",
+                    other
+                );
             }
         });
     }

@@ -1,11 +1,18 @@
-use anyhow::{Context, Result};
+use anyhow::Result;
 use clap::Parser;
 use grindvakt as _; // ensure lib crate is linked
 use grindvakt::cli;
 use tracing_subscriber::EnvFilter;
 
 #[tokio::main(flavor = "multi_thread")]
-async fn main() -> Result<()> {
+async fn main() {
+    if let Err(e) = run().await {
+        eprintln!("{}", grindvakt::report::render(&e));
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> Result<()> {
     // Parse first to decide logging (Windows service run initializes its own file logger)
     let args = cli::Args::parse();
     #[cfg(target_os = "windows")]
@@ -35,5 +42,4 @@ async fn main() -> Result<()> {
         cli::Command::ChangePassword(cmd) => cmd.run().await,
         cli::Command::Service { cmd } => cmd.run().await,
     }
-    .context("grindvakt failed")
 }

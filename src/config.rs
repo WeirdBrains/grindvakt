@@ -37,7 +37,8 @@ impl ConfigPaths {
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn home_dir() -> Result<PathBuf> {
-    let user_dirs = directories::UserDirs::new().context("could not resolve home directory")?;
+    let user_dirs = directories::UserDirs::new()
+        .context("Grindvakt could not find your home folder (is the HOME variable set?).")?;
     Ok(user_dirs.home_dir().to_path_buf())
 }
 
@@ -80,7 +81,7 @@ pub fn ensure_data_dir(paths: &ConfigPaths) -> Result<()> {
 pub fn load_or_init_config(paths: &ConfigPaths) -> Result<AppConfig> {
     if !paths.config_file.exists() {
         bail!(
-            "Config not found at {}. Run `grindvakt init` first or create it.",
+            "There is no settings file at {}. Run `grindvakt init` to create your settings and vault.",
             paths.config_file.display()
         );
     }
@@ -93,6 +94,6 @@ pub fn read_config(path: &Path) -> Result<AppConfig> {
 
 pub fn write_config_atomic(paths: &ConfigPaths, cfg: &AppConfig) -> Result<()> {
     cfg.save_with(&paths.config_file, PRIVACY)
-        .context("write config")?;
+        .context("Grindvakt could not save its settings file.")?;
     Ok(())
 }

@@ -18,6 +18,6 @@ impl PublicIpConsensus {
     /// The agreed public IPv4 address, or an error when there is none.
     pub async fn resolve(&self) -> Result<Ipv4Addr> {
         let found = discover(Family::V4, &self.sources).await?;
-        found.v4.context("no public IPv4 address")
+        found.v4.context("The lookup services did not report a public IPv4 address for this computer, so there is nothing to publish. Check that this network has IPv4 internet access.")
     }
 }

@@ -26,7 +26,7 @@ pub fn dpapi_protect_machine_scope(data: &[u8]) -> Result<Vec<u8>> {
         };
         let flags = CRYPTPROTECT_LOCAL_MACHINE | CRYPTPROTECT_UI_FORBIDDEN;
         CryptProtectData(&in_blob, None, None, None, None, flags, &mut out_blob)
-            .map_err(|e| anyhow::anyhow!("CryptProtectData failed: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("Windows could not protect the credential: {e}"))?;
         let out = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize).to_vec();
         // Free with LocalFree
         let _ = LocalFree(HLOCAL(out_blob.pbData as *mut core::ffi::c_void));
@@ -44,7 +44,7 @@ pub fn dpapi_unprotect(data: &[u8]) -> Result<Vec<u8>> {
         };
         let flags = CRYPTPROTECT_UI_FORBIDDEN;
         CryptUnprotectData(&in_blob, None, None, None, None, flags, &mut out_blob)
-            .map_err(|e| anyhow::anyhow!("CryptUnprotectData failed: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("Windows could not unlock the saved credential: {e}"))?;
         let out = std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize).to_vec();
         let _ = LocalFree(HLOCAL(out_blob.pbData as *mut core::ffi::c_void));
         Ok(out)

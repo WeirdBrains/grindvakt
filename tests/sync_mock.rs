@@ -101,7 +101,8 @@ async fn digitalocean_refuses_a_record_where_a_cname_exists() {
     .await
     .unwrap_err();
     assert!(
-        e.to_string().contains("is a CNAME to home.example.net"),
+        e.to_string()
+            .contains("is a CNAME pointing to home.example.net"),
         "{e:#}"
     );
 }
@@ -186,7 +187,9 @@ async fn dnsimple_refuses_ambiguous_records() {
     .unwrap_err()
     .to_string();
     assert!(
-        err.starts_with("Refusing to modify records due to ambiguity"),
+        err.starts_with(
+            "DNSimple has 2 A records for home.example.com, but Grindvakt expects at most 1:"
+        ),
         "{err}"
     );
 }
@@ -326,4 +329,50 @@ fn config_file_with_a_weirdnet_link_loads_and_default_stays_a() {
     )
     .unwrap();
     assert_eq!(a.record, RecordType::A);
+}
+
+#[tokio::test]
+async fn digitalocean_duplicate_a_records_are_explained_to_the_user() {
+    let server = MockServer::start().await;
+    do_list(
+        &server,
+        json!([
+            {"id": 111, "type": "A", "name": "alien", "data": "93.184.216.34", "ttl": 300},
+            {"id": 112, "type": "A", "name": "alien", "data": "93.184.216.34", "ttl": 300},
+        ]),
+    )
+    .await;
+    let c = cfg(Provider::Digitalocean, "alien", &server);
+    let e = sync_record(
+        &c,
+        &token(),
+        "93.184.216.34".parse().unwrap(),
+        SyncMode::Apply,
+    )
+    .await
+    .unwrap_err()
+    .context("Grindvakt could not update the A record for alien.example.com.");
+    let text = grindvakt::report::render(&e);
+    assert!(
+        text.starts_with(
+            "Error: Grindvakt could not update the A record for alien.example.com.\n\nDigitalOcean has 2 A records for alien.example.com, but Grindvakt expects at most 1:\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains("  - record id 111: 93.184.216.34 (ttl 300)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("  - record id 112: 93.184.216.34 (ttl 300)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("delete the extra A records so only one remain, then run the sync again"),
+        "{text}"
+    );
+    assert!(
+        !text.contains("Caused by") && !text.contains("ambiguity"),
+        "{text}"
+    );
 }

@@ -6,6 +6,12 @@ All notable changes to Grindvakt are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Errors are printed as plain sentences instead of "grindvakt failed" with a "Caused by" list: one line saying what Grindvakt could not do (for example "Grindvakt could not update the A record for www.example.com."), then the reason and what to do next, such as which records to delete at the provider when there are duplicates. Messages from settings, the vault and password prompts, the public IP lookup, the schedule, the systemd, launchd and Windows services and DigitalOcean and DNSimple failures were all rewritten the same way. Secrets never appear in them.
+- When a name has more than one record of the type Grindvakt manages, the message names the provider, lists each record's id, value and TTL, and says to delete the extras in the provider's DNS dashboard and run sync again. Grindvakt still never deletes records itself.
+- Uses grindvakt-core 1.3.1.
+
 ## [1.3.0] - 2026-11-20
 
 ### Added

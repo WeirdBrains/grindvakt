@@ -55,7 +55,7 @@ fn try_unattended_keychain_dek_scoped(
             let bytes = pwd.as_ref();
             if bytes.len() != 32 {
                 bail!(
-                    "keychain entry has invalid length {}; expected 32 — re-enroll with `grindvakt service enroll-credential`",
+                    "The saved credential in the macOS Keychain is damaged ({} bytes instead of 32). Run `grindvakt service enroll-credential` to save it again.",
                     bytes.len()
                 );
             }
@@ -69,7 +69,7 @@ fn try_unattended_keychain_dek_scoped(
                         let bytes = pwd.as_ref();
                         if bytes.len() != 32 {
                             bail!(
-                                "legacy keychain entry has invalid length {}; expected 32 — re-enroll with `grindvakt service enroll-credential`",
+                                "The older saved credential in the macOS Keychain is damaged ({} bytes instead of 32). Run `grindvakt service enroll-credential` to save it again.",
                                 bytes.len()
                             );
                         }
@@ -79,11 +79,17 @@ fn try_unattended_keychain_dek_scoped(
                         if e2.code() == ERR_ITEM_NOT_FOUND {
                             return Ok(None);
                         }
-                        return Err(anyhow::anyhow!("keychain lookup failed: {}", e2));
+                        return Err(anyhow::anyhow!(
+                            "Grindvakt could not read the macOS Keychain: {}",
+                            e2
+                        ));
                     }
                 }
             }
-            Err(anyhow::anyhow!("keychain lookup failed: {}", e))
+            Err(anyhow::anyhow!(
+                "Grindvakt could not read the macOS Keychain: {}",
+                e
+            ))
         }
     }
 }
@@ -97,20 +103,23 @@ fn store_unattended_keychain_dek_scoped(
     let (svc, acct) = keychain_identity_for(paths);
     if let Some(kc) = keychain {
         kc.set_generic_password(&svc, &acct, dek)
-            .context("store DEK in Keychain")?;
+            .context("Grindvakt could not save the unattended credential in the macOS Keychain.")?;
     } else {
         security_framework::passwords::set_generic_password(&svc, &acct, dek)
-            .context("store DEK in Keychain")?;
+            .context("Grindvakt could not save the unattended credential in the macOS Keychain.")?;
     }
     Ok(())
 }
 
 fn load_vault(path: &Path) -> Result<Vault> {
-    Vault::load(path).with_context(|| format!("load vault {}", path.display()))
+    Vault::load(path)
+        .with_context(|| format!("Grindvakt could not open the vault at {}.", path.display()))
 }
 
 fn save_vault(path: &Path, vault: &Vault) -> Result<()> {
-    vault.save_with(path, PRIVACY).context("write vault")
+    vault
+        .save_with(path, PRIVACY)
+        .context("Grindvakt could not save the vault file.")
 }
 
 /// Prompts for the password and unwraps the data key.
@@ -143,7 +152,7 @@ fn unlock_with_prompt(vault: &Vault, prompt: &str) -> Result<Dek> {
     let pwd = prompt_secret(prompt)?;
     vault
         .unlock_with_password(&pwd)
-        .map_err(|e| anyhow!("unlock failed: {e}"))
+        .context("Grindvakt could not unlock the vault.")
 }
 
 pub struct VaultInitFlow<'a> {
@@ -162,7 +171,7 @@ impl<'a> VaultInitFlow<'a> {
 
         if self.paths.vault_file.exists() {
             bail!(
-                "Vault already exists at {} — refusing to overwrite",
+                "A vault already exists at {}, so init will not overwrite it. To use it, run grindvakt sync; to start over, move that file away first.",
                 self.paths.vault_file.display()
             );
         }
@@ -354,7 +363,7 @@ impl<'a> VaultInitFlow<'a> {
         }
         let ok = prompt_bool_default("Proceed with these settings?", true)?;
         if !ok {
-            bail!("aborted by user");
+            bail!("Setup was cancelled, so nothing was saved.");
         }
 
         // Prompt for token and password
@@ -366,7 +375,7 @@ impl<'a> VaultInitFlow<'a> {
         let password = prompt_secret("Set a password to protect your vault: ")?;
         let password_confirm = prompt_secret("Confirm password: ")?;
         if password.expose_secret() != password_confirm.expose_secret() {
-            bail!("passwords do not match");
+            bail!("The two passwords you typed are different. Nothing was changed; try again.");
         }
 
         // 24-word recovery phrase from 256 bits of OS randomness.
@@ -376,7 +385,9 @@ impl<'a> VaultInitFlow<'a> {
         println!("\nYou will be asked to re-enter the phrase to confirm.");
         let check = prompt_line("Re-enter recovery phrase: ")?;
         if !phrase.matches(&check) {
-            bail!("recovery phrase did not match");
+            bail!(
+                "The recovery phrase you typed does not match the one shown. Nothing was saved; run init again and copy the 24 words carefully."
+            );
         }
 
         let mut tokens = Tokens::default();
@@ -405,14 +416,14 @@ impl<'a> RecoverFlow<'a> {
         println!("Enter your 24-word recovery phrase to rewrap the password.");
         let phrase_str = prompt_line("Recovery phrase: ")?;
         let phrase =
-            RecoveryPhrase::parse(&phrase_str).map_err(|_| anyhow!("invalid recovery phrase"))?;
+            RecoveryPhrase::parse(&phrase_str).context("That recovery phrase is not valid.")?;
         let dek = vault
             .unlock_with_recovery(&phrase)
-            .map_err(|e| anyhow!("recovery unlock failed: {e}"))?;
+            .context("Grindvakt could not unlock the vault with that recovery phrase.")?;
         let new_pwd = prompt_secret("New password: ")?;
         let new_pwd2 = prompt_secret("Confirm new password: ")?;
         if new_pwd.expose_secret() != new_pwd2.expose_secret() {
-            bail!("passwords do not match");
+            bail!("The two passwords you typed are different. Nothing was changed; try again.");
         }
         vault.set_password(&dek, &new_pwd)?;
         save_vault(&self.paths.vault_file, &vault)?;
@@ -434,11 +445,11 @@ impl<'a> ChangePasswordFlow<'a> {
         let current = prompt_secret("Current password: ")?;
         let dek = vault
             .unlock_with_password(&current)
-            .map_err(|_| anyhow!("password incorrect or vault tampered"))?;
+            .context("The current password is not correct (or the vault file was changed).")?;
         let new_pwd = prompt_secret("New password: ")?;
         let new_pwd2 = prompt_secret("Confirm new password: ")?;
         if new_pwd.expose_secret() != new_pwd2.expose_secret() {
-            bail!("passwords do not match");
+            bail!("The two passwords you typed are different. Nothing was changed; try again.");
         }
         vault.set_password(&dek, &new_pwd)?;
         save_vault(&self.paths.vault_file, &vault)?;
@@ -483,14 +494,17 @@ pub async fn unlock_token_for_provider_interactive(
                     }
                     Err(e) => {
                         eprintln!(
-                            "Unattended credential present but DPAPI unlock failed: {}",
+                            "The saved unattended credential could not be unlocked by Windows ({}); run grindvakt service enroll-credential again.",
                             e
                         );
                     }
                     _ => {}
                 },
                 Err(e) => {
-                    eprintln!("Failed to read unattended credential: {}", e);
+                    eprintln!(
+                        "Grindvakt could not read the saved unattended credential: {}",
+                        e
+                    );
                 }
             }
         }
@@ -505,7 +519,7 @@ pub async fn unlock_token_for_provider_interactive(
     #[cfg(target_os = "macos")]
     if ctx.allow_unattended && !stdin_is_tty() {
         bail!(
-            "unattended credential not found in Keychain; run `grindvakt service enroll-credential`"
+            "No unattended credential is saved in the macOS Keychain, and there is no terminal to ask for the password. Run `grindvakt service enroll-credential` once from a terminal."
         );
     }
     let vault = load_vault(&ctx.paths.vault_file)?;
@@ -517,7 +531,10 @@ fn token_from(vault: &Vault, dek: &Dek, provider: Provider) -> Result<SecretStri
     match vault.token(dek, provider) {
         Ok(t) => Ok(t),
         Err(grindvakt_core::Error::TokenMissing(p)) => {
-            bail!("{p} token not set; run `grindvakt provider token set {p}`")
+            bail!(
+                "No {} access token is stored in the vault yet. Add one with: grindvakt provider token set {p}",
+                grindvakt_core::provider_label(&p.to_string())
+            )
         }
         Err(e) => Err(e.into()),
     }
@@ -531,9 +548,9 @@ pub fn unlock_provider_with_dek(
 ) -> Result<SecretString> {
     let vault = load_vault(&paths.vault_file)?;
     let dek = Dek::from_bytes(dek)?;
-    vault.verify_dek(&dek).map_err(|e| {
+    vault.verify_dek(&dek).map_err(|_| {
         anyhow!(
-            "decrypt secrets: {e} (stale/wrong unattended credential?). Rerun `grindvakt service enroll-credential`."
+            "The saved unattended credential does not open the vault; it is probably out of date after a password change. Run `grindvakt service enroll-credential` again."
         )
     })?;
     token_from(&vault, &dek, provider)
@@ -582,7 +599,7 @@ impl<'a> CredentialEnrollment<'a> {
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::piped());
-            cmd.spawn().context("launch systemd-creds")?
+            cmd.spawn().context("Grindvakt could not run systemd-creds, which it needs to save the unattended credential. Is systemd installed?")?
         };
         if let Some(mut stdin) = child.stdin.take() {
             use tokio::io::AsyncWriteExt;
@@ -592,7 +609,10 @@ impl<'a> CredentialEnrollment<'a> {
         drop(dek); // the key is wiped on drop
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr);
-            bail!("systemd-creds failed: {}", err);
+            bail!(
+                "systemd-creds could not save the credential: {}",
+                err.trim()
+            );
         }
         println!("Enrolled unattended credential at {}", dest_file.display());
         println!(
@@ -626,7 +646,8 @@ impl<'a> CredentialEnrollment<'a> {
             .join("credentials");
         ensure_dir_0700(&cred_dir)?;
         let dest = cred_dir.join("grindvakt.dek.dpapi");
-        atomic_write_0600(&dest, &blob).context("write dpapi blob")?;
+        atomic_write_0600(&dest, &blob)
+            .context("Grindvakt could not save the unattended credential file.")?;
         println!(
             "Enrolled unattended credential at {} (DPAPI machine scope)",
             dest.display()
@@ -635,7 +656,7 @@ impl<'a> CredentialEnrollment<'a> {
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
     pub async fn enroll(&self, _cfg: &AppConfig) -> Result<()> {
-        bail!("unattended credential enrollment unsupported on this OS");
+        bail!("Saving an unattended credential is not supported on this operating system.");
     }
 }
 
@@ -661,7 +682,7 @@ fn systemd_creds_encrypt_args(dest_file: &std::path::Path) -> Vec<std::ffi::OsSt
 fn prompt_secret(prompt: &str) -> Result<SecretString> {
     // rpassword::prompt_password renders the prompt; avoid double-printing.
     let s = prompt_password(prompt)
-        .map_err(|e| anyhow::anyhow!("tty required for secret input: {}", e))?;
+        .map_err(|e| anyhow::anyhow!("Grindvakt needs a terminal to ask for a password, but there is none here ({e}). Run it from an interactive terminal, or set up an unattended credential with: grindvakt service enroll-credential"))?;
     Ok(SecretString::from(s))
 }
 
@@ -671,7 +692,7 @@ fn prompt_line(prompt: &str) -> Result<String> {
     let mut s = String::new();
     let n = stdin().read_line(&mut s)?;
     if n == 0 {
-        bail!("input closed (EOF)");
+        bail!("The input ended before an answer was given, so nothing was changed.");
     }
     Ok(s.trim().to_string())
 }
@@ -790,7 +811,7 @@ mod tests {
             .to_string();
         assert!(
             err.contains(
-                "digitalocean token not set; run `grindvakt provider token set digitalocean`"
+                "No DigitalOcean access token is stored in the vault yet. Add one with: grindvakt provider token set digitalocean"
             ),
             "{err}"
         );
@@ -814,7 +835,10 @@ mod tests {
         let err = unlock_provider_with_dek(&paths, &[7u8; 32], Provider::Dnsimple)
             .unwrap_err()
             .to_string();
-        assert!(err.contains("stale/wrong unattended credential"), "{err}");
+        assert!(
+            err.contains("saved unattended credential does not open the vault"),
+            "{err}"
+        );
         assert!(unlock_provider_with_dek(&paths, b"short", Provider::Dnsimple).is_err());
     }
 

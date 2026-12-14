@@ -34,3 +34,19 @@ Security
 CNAME records (`record = "cname"`)
 - Both providers support the CNAME the same way (DigitalOcean gets the trailing dot it requires, DNSimple the bare name). The planner refuses a CNAME where other records exist, and an A/AAAA/TXT record where a CNAME exists; nothing is deleted.
 - The target comes from `[cname]` in `config.toml`: `target = "home.example.com"`, or `weirdnet_link = "weirdnet-<app>://home.example.com/path"` (the link's host name is the target). The links are parsed by the `weirdnet-schemes` crate; see `grindvakt-core` for the rules.
+
+## Two records where one is expected
+
+Grindvakt keeps exactly one record of the type it manages (A or CNAME) at the name in your settings. If the provider already holds more, it stops and changes nothing, because it cannot know which one is the right one to overwrite. The message names the provider, says how many records it found, and lists each record's id, value and TTL, for example:
+
+```
+Error: Grindvakt could not update the A record for www.example.com.
+
+DigitalOcean has 2 A records for www.example.com, but Grindvakt expects at most 1:
+  - record id 111: 203.0.113.9 (ttl 300)
+  - record id 112: 203.0.113.9 (ttl 300)
+Grindvakt will not choose one to overwrite, because it could replace the wrong record, so it changed nothing. They hold the same data, so a DNS lookup shows only one of them, which makes the duplicate easy to miss.
+To fix it, open the DigitalOcean DNS dashboard, delete the extra A records so only one remain, then run the sync again.
+```
+
+Grindvakt never deletes records itself. Delete the extras in the provider's dashboard (or its API) and run `grindvakt sync` again. A CNAME must be the only record at its name, so a name that already has other records (or a CNAME where an A record is wanted) is refused the same way, with a message saying what to delete.

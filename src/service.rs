@@ -135,7 +135,10 @@ pub fn render_launchd_with(
                 schedule.push_str("</array>\n");
             }
             other => {
-                bail!("unsupported macOS calendar expression: {}", other);
+                bail!(
+                    "The schedule calendar {:?} is not supported on macOS; use \"hourly\", \"daily\" or an interval.",
+                    other
+                );
             }
         }
     } else if let Some(secs) = cfg.schedule.interval_secs {
@@ -197,12 +200,14 @@ fn validate_schedule(cfg: &AppConfig) -> Result<()> {
     if let Some(cal) = &cfg.schedule.calendar
         && (cal.contains('\n') || cal.contains('%') || cal.len() > 256)
     {
-        bail!("invalid calendar expression");
+        bail!(
+            "The schedule calendar is not valid (it must be a single short line without line breaks or %)."
+        );
     }
     if let Some(secs) = cfg.schedule.interval_secs
         && secs < 60
     {
-        bail!("interval_secs must be >= 60");
+        bail!("The schedule interval_secs must be at least 60 seconds.");
     }
     Ok(())
 }
@@ -259,9 +264,15 @@ impl InstallUnits {
 #[cfg(target_os = "linux")]
 fn write_unit_file(path: &Path, content: &str) -> Result<()> {
     // Unit files are typically 0644
-    let parent = path.parent().ok_or_else(|| anyhow::anyhow!("no parent"))?;
+    let parent = path.parent().ok_or_else(|| {
+        anyhow::anyhow!(
+            "Grindvakt cannot work out which folder {} belongs in",
+            path.display()
+        )
+    })?;
     ensure_dir_0700(parent)?;
-    fs::write(path, content.as_bytes()).with_context(|| format!("write {}", path.display()))?;
+    fs::write(path, content.as_bytes())
+        .with_context(|| format!("Grindvakt could not write {}", path.display()))?;
     let md = fs::metadata(path)?;
     let mut perms = md.permissions();
     perms.set_mode(0o644);
@@ -271,31 +282,42 @@ fn write_unit_file(path: &Path, content: &str) -> Result<()> {
 
 #[cfg(target_os = "macos")]
 fn write_plist_file(path: &Path, content: &str) -> Result<()> {
-    let parent = path.parent().ok_or_else(|| anyhow::anyhow!("no parent"))?;
+    let parent = path.parent().ok_or_else(|| {
+        anyhow::anyhow!(
+            "Grindvakt cannot work out which folder {} belongs in",
+            path.display()
+        )
+    })?;
     ensure_dir_0700(parent)?;
     // Reject symlink targets (including dangling)
     match fs::symlink_metadata(path) {
         Ok(meta) => {
             if meta.file_type().is_symlink() {
-                bail!("refusing to overwrite symlink {}", path.display());
+                bail!(
+                    "Grindvakt will not overwrite {} because it is a symbolic link; remove the link and try again",
+                    path.display()
+                );
             }
         }
         Err(e) => {
             if e.kind() != std::io::ErrorKind::NotFound {
-                return Err(e).with_context(|| format!("stat {}", path.display()));
+                return Err(e)
+                    .with_context(|| format!("Grindvakt could not check {}", path.display()));
             }
         }
     }
     // Atomic 0600 write
     crate::fsutil::atomic_write_0600(path, content.as_bytes())
-        .with_context(|| format!("write {}", path.display()))?;
+        .with_context(|| format!("Grindvakt could not write {}", path.display()))?;
     Ok(())
 }
 
 #[cfg(target_os = "linux")]
 fn default_user_unit_dir() -> Result<PathBuf> {
     let home = directories::UserDirs::new()
-        .ok_or_else(|| anyhow::anyhow!("no home dir"))?
+        .ok_or_else(|| {
+            anyhow::anyhow!("Grindvakt could not find your home folder (is the HOME variable set?)")
+        })?
         .home_dir()
         .to_path_buf();
     Ok(home.join(".config/systemd/user"))
@@ -307,7 +329,9 @@ fn default_credstore_path() -> Result<PathBuf> {
         return Ok(PathBuf::from(xdg).join("systemd/user/credstore.encrypted"));
     }
     let home = directories::UserDirs::new()
-        .ok_or_else(|| anyhow::anyhow!("no home dir"))?
+        .ok_or_else(|| {
+            anyhow::anyhow!("Grindvakt could not find your home folder (is the HOME variable set?)")
+        })?
         .home_dir()
         .to_path_buf();
     Ok(home.join(".config/systemd/user/credstore.encrypted"))
@@ -316,7 +340,9 @@ fn default_credstore_path() -> Result<PathBuf> {
 #[cfg(target_os = "macos")]
 fn default_launch_agents_dir() -> Result<PathBuf> {
     let home = directories::UserDirs::new()
-        .ok_or_else(|| anyhow::anyhow!("no home dir"))?
+        .ok_or_else(|| {
+            anyhow::anyhow!("Grindvakt could not find your home folder (is the HOME variable set?)")
+        })?
         .home_dir()
         .to_path_buf();
     Ok(home.join("Library/LaunchAgents"))
@@ -325,7 +351,9 @@ fn default_launch_agents_dir() -> Result<PathBuf> {
 #[cfg(target_os = "macos")]
 fn default_logs_dir() -> Result<PathBuf> {
     let home = directories::UserDirs::new()
-        .ok_or_else(|| anyhow::anyhow!("no home dir"))?
+        .ok_or_else(|| {
+            anyhow::anyhow!("Grindvakt could not find your home folder (is the HOME variable set?)")
+        })?
         .home_dir()
         .to_path_buf();
     Ok(home.join("Library/Logs/Grindvakt"))

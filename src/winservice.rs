@@ -51,7 +51,7 @@ pub fn install_service(exe_path: &Path, data_dir: &Path) -> Result<()> {
         None::<&str>,
         ServiceManagerAccess::CREATE_SERVICE | ServiceManagerAccess::CONNECT,
     )
-    .context("connect to Service Control Manager")?;
+    .context("Grindvakt could not connect to the Windows service manager; run this from an Administrator terminal.")?;
     let info = ServiceInfo {
         name: OsString::from(SERVICE_NAME),
         display_name: OsString::from(SERVICE_DISPLAY_NAME),
@@ -76,19 +76,22 @@ pub fn install_service(exe_path: &Path, data_dir: &Path) -> Result<()> {
         Ok(svc) => (svc, "Installed"),
         Err(create_err) => {
             let Ok(svc) = mgr.open_service(SERVICE_NAME, access) else {
-                bail!("create service failed: {create_err}");
+                bail!(
+                    "Windows would not create the Grindvakt service: {create_err}. Run this from an Administrator terminal."
+                );
             };
-            svc.change_config(&info)
-                .context("update the existing service's configuration")?;
+            svc.change_config(&info).context(
+                "Grindvakt could not update the settings of its existing Windows service.",
+            )?;
             (svc, "Updated")
         }
     };
     svc.set_config_service_sid_info(ServiceSidType::Unrestricted)
-        .context("give the service its own SID")?;
+        .context("Grindvakt could not give its Windows service a private identity.")?;
     svc.set_description(SERVICE_DESCRIPTION)
-        .context("set service description")?;
+        .context("Grindvakt could not set the Windows service description.")?;
     svc.update_failure_actions(recovery_actions())
-        .context("set service recovery actions")?;
+        .context("Grindvakt could not set the Windows service to restart after a failure.")?;
     println!("{verb} Windows service '{SERVICE_NAME}' (runs as {SERVICE_ACCOUNT})");
     repair_data_dir(&ConfigPaths::resolve(Some(data_dir))?)?;
     println!("Start it later via: sc start {SERVICE_NAME}");
@@ -103,8 +106,12 @@ pub fn repair_data_dir(paths: &ConfigPaths) -> Result<()> {
         dirs.push(paths.credstore_dir.as_path());
     }
     for dir in dirs {
-        let n = crate::fsutil::repair_tree(dir)
-            .with_context(|| format!("restrict {} to the service account", dir.display()))?;
+        let n = crate::fsutil::repair_tree(dir).with_context(|| {
+            format!(
+                "Grindvakt could not limit access to {} to the service account.",
+                dir.display()
+            )
+        })?;
         println!(
             "{}: {n} entries restricted to SYSTEM, Administrators and {SERVICE_ACCOUNT}",
             dir.display()
@@ -116,7 +123,8 @@ pub fn repair_data_dir(paths: &ConfigPaths) -> Result<()> {
 define_windows_service!(ffi_service_main, service_main);
 
 pub fn run_service() -> Result<()> {
-    service_dispatcher::start(SERVICE_NAME, ffi_service_main).context("start service dispatcher")
+    service_dispatcher::start(SERVICE_NAME, ffi_service_main)
+        .context("Windows would not start the Grindvakt service.")
 }
 
 fn service_main(_args: Vec<OsString>) {
@@ -178,7 +186,7 @@ fn real_service_main() -> Result<()> {
             ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
             _ => ServiceControlHandlerResult::NotImplemented,
         })
-        .context("register service ctrl handler")?;
+        .context("Grindvakt could not register with the Windows service manager.")?;
 
     // Report start pending
     status_handle
@@ -205,7 +213,10 @@ fn real_service_main() -> Result<()> {
         match outcome {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
-                error!("service worker error: {:#}", e);
+                error!(
+                    "The Grindvakt service hit a problem and will try again at the next run: {:#}",
+                    e
+                );
                 worker_error_w.store(true, Ordering::Relaxed);
                 let (lock, cv) = &*pair_notify;
                 let mut f = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -213,7 +224,9 @@ fn real_service_main() -> Result<()> {
                 cv.notify_all();
             }
             Err(_) => {
-                error!("service worker panicked");
+                error!(
+                    "The Grindvakt service stopped unexpectedly. Restart the service; if it keeps happening, check the log."
+                );
                 worker_error_w.store(true, Ordering::Relaxed);
                 let (lock, cv) = &*pair_notify;
                 let mut f = lock.lock().unwrap_or_else(|e| e.into_inner());
@@ -308,7 +321,7 @@ fn worker_loop(pair: Arc<(Mutex<bool>, Condvar)>) -> Result<()> {
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .context("build tokio runtime")?;
+        .context("Grindvakt could not start its background worker.")?;
     // Resolve config/data paths; we inherit --data-dir passed by ServiceInstall arguments.
     let paths = ConfigPaths::resolve(
         std::env::args_os()
@@ -322,7 +335,7 @@ fn worker_loop(pair: Arc<(Mutex<bool>, Condvar)>) -> Result<()> {
             })
             .as_deref(),
     )
-    .context("resolve data dir")?;
+    .context("Grindvakt could not find its data folder.")?;
     info!("data dir {}", paths.data_dir.display());
 
     loop {
@@ -336,7 +349,10 @@ fn worker_loop(pair: Arc<(Mutex<bool>, Condvar)>) -> Result<()> {
         let cfg = match config::load_or_init_config(&paths) {
             Ok(c) => c,
             Err(e) => {
-                error!("load config failed: {}", e);
+                error!(
+                    "Grindvakt could not load its settings and will try again in a minute: {:#}",
+                    e
+                );
                 sleep_minimum(&pair, Duration::from_secs(60))?;
                 continue;
             }
@@ -360,7 +376,7 @@ fn worker_loop(pair: Arc<(Mutex<bool>, Condvar)>) -> Result<()> {
         }
         // Perform one sync pass with unattended-only unlock
         if let Err(e) = do_sync_once_unattended(&rt, &paths, &cfg) {
-            error!("sync failed: {:#}", e);
+            error!("The DNS update did not finish: {:#}", e);
         }
         // Calendar schedules wait out the rest of the boundary minute so one boundary never
         // runs twice; interval schedules already wait at least 60 s.
@@ -403,7 +419,7 @@ fn do_sync_once_unattended(
         .join("grindvakt.dek.dpapi");
     if !p.exists() {
         bail!(
-            "unattended credential not enrolled ({} missing)",
+            "No unattended credential is saved for the service ({} is missing). Run grindvakt service enroll-credential from an Administrator terminal.",
             p.display()
         );
     }
@@ -419,8 +435,8 @@ fn do_sync_once_unattended(
             })
             .await
         })
-        .context("read dpapi blob timeout")?;
-    let blob = read_res.context("join read dpapi blob")??;
+        .context("Reading the saved service credential took too long.")?;
+    let blob = read_res.context("Reading the saved service credential failed.")??;
     let unprotect_res = rt
         .block_on(async move {
             tokio::time::timeout(Duration::from_secs(5), async move {
@@ -428,13 +444,15 @@ fn do_sync_once_unattended(
             })
             .await
         })
-        .context("dpapi unprotect timeout")?;
-    let dek = unprotect_res.context("join dpapi unprotect")??;
+        .context("Unlocking the saved service credential took too long.")?;
+    let dek = unprotect_res.context("Unlocking the saved service credential failed.")??;
     if dek.len() != 32 {
-        bail!("unexpected DEK length");
+        bail!(
+            "The saved service credential is the wrong size. Run grindvakt service enroll-credential again."
+        );
     }
     let token = crate::vault::unlock_provider_with_dek(paths, &dek, cfg.provider)
-        .context("unlock token")?;
+        .context("Grindvakt could not unlock the DNS provider token for the service.")?;
     match cfg.record {
         crate::config::RecordType::A => {
             // Resolve public IP and perform sync
@@ -443,7 +461,7 @@ fn do_sync_once_unattended(
                 .block_on(async {
                     tokio::time::timeout(Duration::from_secs(10), consensus.resolve()).await
                 })
-                .context("public ip resolve timeout")??;
+                .context("Finding your public IP address took too long.")??;
             let outcome = rt
                 .block_on(async {
                     tokio::time::timeout(
@@ -452,7 +470,7 @@ fn do_sync_once_unattended(
                     )
                     .await
                 })
-                .context("sync timeout")??;
+                .context("The DNS update took too long.")??;
             info!("{outcome}");
         }
         crate::config::RecordType::Cname => {
@@ -464,7 +482,7 @@ fn do_sync_once_unattended(
                     )
                     .await
                 })
-                .context("sync timeout")??;
+                .context("The DNS update took too long.")??;
             info!("{outcome}");
         }
     }
