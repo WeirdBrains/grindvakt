@@ -2,6 +2,14 @@
 
 A running log of finished work, newest first. Each entry says what changed, the commits, the checks run, what was not tested, what is left and what is next.
 
+## 2026-12-14: 1.3.2, the 1.3.1 error-message release finished
+
+**What changed**: the 1.3.1 tag was pushed but its release workflow failed in the macOS quality gate: \`vault::tests::mac_keychain_wrong_length_is_error\` (macOS only, so it did not run on Linux) still matched the old wording "invalid length". The Linux and Windows jobs passed and the publish step was skipped, so no 1.3.1 installers exist. The test now matches the new wording ("credential in the macOS Keychain is damaged"). Tags are never moved, so this ships as 1.3.2 (grindvakt-core 1.3.2, a no-code lockstep bump, is on crates.io). Everything in the 1.3.1 entry below ships in 1.3.2.
+
+**Commits**: the test and changelog commit, then \`release: v1.3.2\` (tag v1.3.2), same push.
+
+**Checks run**: the release script's fmt, clippy, tests and release build on Linux, then the release workflow's gates on Linux, macOS and Windows. **Not tested**: see the 1.3.1 entry. **What's left**: none. **Next**: when a message is reworded, grep for macOS- and Windows-only tests (\`#[cfg(target_os = ...)]\`) that match the old text, since they do not run on Linux.
+
 ## 2026-12-14: plain-language errors (1.3.1)
 
 **What changed**
