@@ -1071,7 +1071,7 @@ dependencies = [
 
 [[package]]
 name = "grindvakt"
-version = "2.0.0"
+version = "2.0.1"
 dependencies = [
  "anyhow",
  "assert_fs",
@@ -1097,9 +1097,9 @@ dependencies = [
 
 [[package]]
 name = "grindvakt-core"
-version = "2.0.0"
+version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5adfc8d283eae33d1a553c0cb9fe3472aebf6bf8236e0d83d205444ab72eda3"
+checksum = "cac07b9e6933b82ad832040d29c5ae564b580d7744b7960157c864409f440a65"
 dependencies = [
  "base64 0.21.7",
  "chrono",
