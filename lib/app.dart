@@ -1,7 +1,7 @@
 import 'package:jaspr/jaspr.dart';
 import 'package:jaspr/dom.dart';
 
-const String appVersion = '2.0.3';
+const String appVersion = '2.0.4';
 
 class Grindvakt extends StatelessComponent {
   const Grindvakt({super.key});

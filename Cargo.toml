@@ -1,6 +1,6 @@
 [package]
 name = "grindvakt"
-version = "2.0.3"
+version = "2.0.4"
 edition = "2024"
 rust-version = "1.99"
 description = "Grindvakt — a user-mode DNS updater for DNSimple and DigitalOcean: many A and CNAME records, a secure local vault and a systemd user timer"

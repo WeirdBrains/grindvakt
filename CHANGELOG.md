@@ -6,10 +6,16 @@ All notable changes to Grindvakt are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-14
+
 ### Changed
 
 - Dependencies updated, with grindvakt-core 2.0.4. Yanked versions in the lockfile replaced: serde, serde_core and serde_derive 1.0.229 (now 1.0.230), pin-project-lite 0.2.17 (now 0.2.19), weirdnet-keys 0.1.0 (now 0.1.2) and weirdnet-schemes 0.1.0 (now 0.1.1).
 - Major requirement bumps: `windows` 0.58 to 0.101 and `windows-service` 0.7 to 0.8 (Windows only), `directories` 5 to 6, and `sha2` 0.10 to 0.11 (macOS only; the Keychain account name it derives is unchanged). Every other dependency moved to its newest compatible release, and the site's Dart packages took their compatible updates. No change in behavior.
+
+### Added
+
+- Dependency update with grindvakt-core 2.0.4: yanked serde, pin-project-lite, weirdnet-keys and weirdnet-schemes versions replaced; windows 0.101, windows-service 0.8, directories 6, sha2 0.11. No change in behavior.
 
 ## [2.0.3] - 2026-12-14
 
