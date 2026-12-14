@@ -98,6 +98,11 @@ class Grindvakt extends StatelessComponent {
                 'Duplicate records are never guessed at.',
           ),
           _feature(
+            'Errors that say what to do',
+            'Every failure is a plain sentence: what could not be done, why, and the next step. '
+                'Duplicate records are listed by id so you can delete the extra one.',
+          ),
+          _feature(
             'CNAME from a Weirdnet link',
             'Set record = "cname" and give it a host name or a weirdnet-<app>://<name>/<path> '
                 'link: the link\'s name becomes the CNAME target, re-read on every run.',
@@ -241,6 +246,33 @@ interval_secs = 300
               'Enrollment is required before enabling the timer. Dry‑run reads your public IP and DNS state but does not write.',
             ),
           ]),
+          h3([.text('Errors that say what to do')]),
+          p([
+            .text(
+              'Since 1.3.2 every error reads as plain sentences: what Grindvakt could not do, why, and what to do next. '
+              'When it stops, nothing has been changed. If your provider holds more records than Grindvakt keeps at a name, '
+              'it lists each one by id so you can delete the extra in the provider\'s DNS dashboard, then sync again. '
+              'Grindvakt never deletes records itself. Example:',
+            ),
+          ]),
+          Component.element(
+            tag: 'pre',
+            children: [
+              Component.element(
+                tag: 'code',
+                children: [
+                  .text('''Error: Grindvakt could not update the A record for www.example.com.
+
+DigitalOcean has 2 A records for www.example.com, but Grindvakt expects at most 1:
+  - record id 111: 203.0.113.9 (ttl 300)
+  - record id 112: 203.0.113.9 (ttl 300)
+Grindvakt will not choose one to overwrite, because it could replace the wrong record, so it changed nothing.
+To fix it, open the DigitalOcean DNS dashboard, delete the extra A records so only one remain, then run the sync again.
+'''),
+                ],
+              ),
+            ],
+          ),
           h3([.text('CNAME instead of A')]),
           p([
             .text('To keep a CNAME current, add '),

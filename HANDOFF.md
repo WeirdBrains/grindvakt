@@ -2,6 +2,16 @@
 
 A running log of finished work, newest first. Each entry says what changed, the commits, the checks run, what was not tested, what is left and what is next.
 
+## 2026-12-14: site shows the 1.3.2 error messages
+
+**What changed**: the site (`lib/app.dart`) gains an "Errors that say what to do" feature card and an install-section paragraph with an example of the duplicate-record message and how to fix it. The version and download links were already 1.3.2 (the release script sets `appVersion`). No new release: since v1.3.2 main has only the TAUR recipe and HANDOFF changes, and grindvakt-core only a HANDOFF formatting fix.
+
+**Commits**: this commit (site and handoff), same push.
+
+**Checks run**: the Pages workflow builds the site with its pinned Dart SDK and jaspr_cli, then deploys it; the live page was checked for the new text after the deploy. **Not tested**: a local jaspr build (the local Dart SDK is newer than the site's pinned one, so dependency resolution fails).
+
+**What's left**: none. **Next**: none.
+
 ## 2026-12-14: 1.3.2, the 1.3.1 error-message release finished
 
 **What changed**: the 1.3.1 tag was pushed but its release workflow failed in the macOS quality gate: `vault::tests::mac_keychain_wrong_length_is_error` (macOS only, so it did not run on Linux) still matched the old wording "invalid length". The Linux and Windows jobs passed and the publish step was skipped, so no 1.3.1 installers exist. The test now matches the new wording ("credential in the macOS Keychain is damaged"). Tags are never moved, so this ships as 1.3.2 (grindvakt-core 1.3.2, a no-code lockstep bump, is on crates.io). Everything in the 1.3.1 entry below ships in 1.3.2.
