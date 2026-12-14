@@ -2,6 +2,12 @@
 
 A running log of finished work, newest first. Each entry says what changed, the commits, the checks run, what was not tested, what is left and what is next.
 
+## 2026-12-14: 2.0.3, the 2.0.0 release finished (third try)
+
+**What changed**: v2.0.2's Windows gate failed on clippy: `write_config_edit` was imported by `tests/sync_mock.rs` but only used by the Unix-only test, so on Windows it was an unused import under `-D warnings`. The test now calls it by its full path. No product code changed since 2.0.0. 2.0.0, 2.0.1 and 2.0.2 published no installers; this ships as 2.0.3 with grindvakt-core 2.0.3 (no-code lockstep bump).
+
+**Commits**: the test, changelog and handoff commit, then `release: v2.0.3` (tag v2.0.3). **Checks run**: the release script's checks on Linux; on the Windows VM exactly what the workflow runs there (`cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, the full tests), which reproduced the 2.0.2 failure before the fix and passes after; clippy on macOS earlier. **Not tested**: see 2.0.2. **Next**: run the workflow's Windows gate commands on the VM, not only tests, before tagging; I had skipped Windows clippy.
+
 ## 2026-12-14: 2.0.2, the 2.0.0 release finished (second try)
 
 **What changed**: v2.0.1's Windows quality gate failed too. My 2.0.1 fix made the first-edit test create its data dir with `ensure_dir_0700`, but on Windows that policy only accepts a dir owned by SYSTEM, Administrators or the service account, and the runner creates it as its own local administrator account, so the dir was refused. The test that writes the config (`the_first_edit_backs_up_and_rewrites_a_1x_config_once`) now runs on Unix and macOS only; the read-only 1.x load test runs everywhere on a plain temp dir. No product code changed since 2.0.0. No 2.0.0 or 2.0.1 installers were published (publish was skipped both times); this ships as 2.0.2 with grindvakt-core 2.0.2 (no-code lockstep bump).

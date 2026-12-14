@@ -4,7 +4,6 @@
 //! migration that only happens on edit. Provider details are tested in grindvakt-core.
 use grindvakt::config::{
     Config, ConfigFormat, ConfigPaths, Provider, RecordEntry, load_or_init_config, v1_backup_path,
-    write_config_edit,
 };
 use grindvakt::records::{self, AtProvider};
 use grindvakt::sync::{ProviderTokens, RecordStatus, SyncMode, run_sync_with};
@@ -516,7 +515,7 @@ fn the_first_edit_backs_up_and_rewrites_a_1x_config_once() {
     let paths = paths_with(&tmp, V1);
     let mut cfg = load_or_init_config(&paths).unwrap();
     records::add(&mut cfg, RecordEntry::cname("www", "home.example.com")).unwrap();
-    let bak = write_config_edit(&paths, &cfg).unwrap();
+    let bak = grindvakt::config::write_config_edit(&paths, &cfg).unwrap();
     let bak_path = v1_backup_path(&paths.config_file);
     assert_eq!(bak.as_deref(), Some(bak_path.as_path()));
     assert_eq!(std::fs::read_to_string(&bak_path).unwrap(), V1);
@@ -530,7 +529,10 @@ fn the_first_edit_backs_up_and_rewrites_a_1x_config_once() {
     // A later edit of a 1.x file (say, the user restored the old one) keeps the first backup.
     std::fs::write(&paths.config_file, V1.replace("home", "other")).unwrap();
     let cfg = load_or_init_config(&paths).unwrap();
-    assert_eq!(write_config_edit(&paths, &cfg).unwrap(), None);
+    assert_eq!(
+        grindvakt::config::write_config_edit(&paths, &cfg).unwrap(),
+        None
+    );
     assert_eq!(std::fs::read_to_string(&bak_path).unwrap(), V1);
 }
 
