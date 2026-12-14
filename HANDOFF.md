@@ -2,6 +2,12 @@
 
 A running log of finished work, newest first. Each entry says what changed, the commits, the checks run, what was not tested, what is left and what is next.
 
+## 2026-12-14: 2.0.3 published, TAUR grindvakt-bin 2.0.3-1
+
+**What changed**: the v2.0.3 release workflow passed on Linux, macOS and Windows and published the release; `weirdnet_release.py assets 2.0.3` reports every installer present (musl tarball, deb, rpm, pkg.tar.zst, SHA256SUMS, macOS arm64 pkg + sha256, Windows MSI + sha256). The TAUR recipe `packaging/arch/grindvakt-bin` is bumped to 2.0.3-1: the tarball sha256 matches the release's SHA256SUMS and the download; LICENSE and README.md sums are from the v2.0.3 tag; `.SRCINFO` regenerated; `taur-check 2.0.3` says ready. The site already shows the 2.0 content (deployed by the release push) with v2.0.3 download links.
+
+**Commits**: this commit (recipe and handoff). **Checks run**: assets, taur-check, sums against the downloads, live site text. **Not tested**: installing the package on Arch. **What's left**: publish the recipe with `taur 2.0.3` (dry run, then for real) from alien-blue. **Next**: none.
+
 ## 2026-12-14: 2.0.3, the 2.0.0 release finished (third try)
 
 **What changed**: v2.0.2's Windows gate failed on clippy: `write_config_edit` was imported by `tests/sync_mock.rs` but only used by the Unix-only test, so on Windows it was an unused import under `-D warnings`. The test now calls it by its full path. No product code changed since 2.0.0. 2.0.0, 2.0.1 and 2.0.2 published no installers; this ships as 2.0.3 with grindvakt-core 2.0.3 (no-code lockstep bump).
