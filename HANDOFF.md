@@ -2,6 +2,12 @@
 
 A running log of finished work, newest first. Each entry says what changed, the commits, the checks run, what was not tested, what is left and what is next.
 
+## 2026-12-14: 2.0.2, the 2.0.0 release finished (second try)
+
+**What changed**: v2.0.1's Windows quality gate failed too. My 2.0.1 fix made the first-edit test create its data dir with `ensure_dir_0700`, but on Windows that policy only accepts a dir owned by SYSTEM, Administrators or the service account, and the runner creates it as its own local administrator account, so the dir was refused. The test that writes the config (`the_first_edit_backs_up_and_rewrites_a_1x_config_once`) now runs on Unix and macOS only; the read-only 1.x load test runs everywhere on a plain temp dir. No product code changed since 2.0.0. No 2.0.0 or 2.0.1 installers were published (publish was skipped both times); this ships as 2.0.2 with grindvakt-core 2.0.2 (no-code lockstep bump).
+
+**Commits**: the test, changelog and handoff commit, then `release: v2.0.2` (tag v2.0.2). **Checks run**: the release script's checks on Linux; the whole suite on the Windows VM and clippy on macOS before tagging; then the release workflow. **Not tested**: the config write and v1 backup on Windows (needs a protected data dir; same code path as `init` and `provider set`). **Next**: before tagging, run Windows tests the way CI does (a runner account, not a user profile); the VM passed what CI rejected.
+
 ## 2026-12-14: 2.0.1, the 2.0.0 release finished
 
 **What changed**: the v2.0.0 tag was pushed but its release workflow failed in the Windows quality gate: `the_first_edit_backs_up_and_rewrites_a_1x_config_once` (Windows only in effect) wrote into the runner's temp folder, which lacks the protected permissions Grindvakt requires of its data dir on Windows. The Linux and macOS jobs passed and the publish step was skipped, so no 2.0.0 installers exist. The test now creates its own data dir with `fsutil::ensure_dir_0700`; no product code changed. Tags never move, so this ships as 2.0.1 (grindvakt-core 2.0.1, a no-code lockstep bump, is on crates.io). Everything in the 2.0.0 entry below ships in 2.0.1.

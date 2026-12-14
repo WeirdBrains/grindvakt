@@ -6,6 +6,10 @@ All notable changes to Grindvakt are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The 2.0.0 and 2.0.1 releases stopped at their Windows test gate (a test wrote its config into a temp folder that the Windows data-folder permission check rejects), so neither published installers. 2.0.2 carries the same changes with that test now running on Linux and macOS only; the multi-record support described under 2.0.0 first ships here.
+
 ## [2.0.1] - 2026-12-14
 
 ### Fixed

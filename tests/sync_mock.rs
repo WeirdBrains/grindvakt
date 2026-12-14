@@ -490,11 +490,7 @@ async fn record_remove_with_duplicates_deletes_nothing() {
 const V1: &str = "provider = \"digitalocean\"\nzone = \"example.com\"\nname = \"home\"\nttl = 300\n\n[schedule]\ninterval_secs = 300\n";
 
 fn paths_with(tmp: &TempDir, text: &str) -> ConfigPaths {
-    // A data dir of its own, created the way the app creates it (private under the platform's
-    // policy; on Windows the temp dir itself does not have the protected permissions).
-    let dir = tmp.path().join("data");
-    grindvakt::fsutil::ensure_dir_0700(&dir).unwrap();
-    let paths = ConfigPaths::resolve(Some(&dir)).unwrap();
+    let paths = ConfigPaths::resolve(Some(tmp.path())).unwrap();
     std::fs::write(&paths.config_file, text).unwrap();
     paths
 }
@@ -510,6 +506,10 @@ fn a_1x_config_loads_without_being_rewritten() {
     assert!(!v1_backup_path(&paths.config_file).exists());
 }
 
+// Writing the config goes through the app's private-file policy. On Windows that policy only
+// accepts a data dir owned by SYSTEM, Administrators or the service (the MSI sets it up), which
+// a test's temp dir is not, so this runs on Unix and macOS.
+#[cfg(unix)]
 #[test]
 fn the_first_edit_backs_up_and_rewrites_a_1x_config_once() {
     let tmp = TempDir::new().unwrap();
