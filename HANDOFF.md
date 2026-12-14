@@ -8,7 +8,7 @@ A running log of finished work, newest first. Each entry says what changed, the 
 
 **Commits**: the test and changelog commit, then `release: v1.3.2` (tag v1.3.2), same push.
 
-**Checks run**: the release script's fmt, clippy, tests and release build on Linux, then the release workflow's gates on Linux, macOS and Windows. **Not tested**: see the 1.3.1 entry. **What's left**: none. **Next**: when a message is reworded, grep for macOS- and Windows-only tests (`#[cfg(target_os = ...)]`) that match the old text, since they do not run on Linux.
+**Checks run**: the release script's fmt, clippy, tests and release build on Linux, then the release workflow's gates on Linux, macOS and Windows. **Not tested**: see the 1.3.1 entry. **Release**: v1.3.2 workflow green on Linux, macOS and Windows; `weirdnet_release.py assets 1.3.2` reports every installer present; TAUR recipe grindvakt-bin bumped to 1.3.2-1 (tarball sha256 from the release's SHA256SUMS, checked against the download). **What's left**: none. **Next**: when a message is reworded, grep for macOS- and Windows-only tests (`#[cfg(target_os = ...)]`) that match the old text, since they do not run on Linux.
 
 ## 2026-12-14: plain-language errors (1.3.1)
 

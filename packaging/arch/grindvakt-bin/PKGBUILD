@@ -5,7 +5,7 @@
 # LICENSE and README.md of the tag), then `python3 scripts/weirdnet_release.py taur-srcinfo
 # packaging/arch/grindvakt-bin`.
 pkgname=grindvakt-bin
-pkgver=1.3.0
+pkgver=1.3.2
 pkgrel=1
 pkgdesc="User-mode dynamic DNS updater for DNSimple and DigitalOcean (secure local vault; systemd --user), prebuilt"
 arch=('x86_64')
@@ -17,7 +17,7 @@ options=('!strip' '!debug')
 source=("grindvakt-$pkgver-x86_64-musl.tar.gz::$url/releases/download/v$pkgver/grindvakt-x86_64-musl.tar.gz"
         "LICENSE-$pkgver::$url/raw/v$pkgver/LICENSE"
         "README-$pkgver.md::$url/raw/v$pkgver/README.md")
-sha256sums=('aaa7c379dc443113ee94f8e42e35255fafa400ac523f2d3928ec4dc89707de95'
+sha256sums=('ecee6a249e4ff978bc0540f26e72cb375d7e18e0ac40a055f24856d494ab971b'
             '98122f08aae8ece54b31e2f5a574a7c59392a90233e4d3156df122045149f13b'
             '915562052e40117b86da71d104c1d019dfb1d38d83a559d8afe12577c68861b6')
 noextract=("grindvakt-$pkgver-x86_64-musl.tar.gz")
