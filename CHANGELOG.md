@@ -6,6 +6,8 @@ All notable changes to Grindvakt are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-14
+
 ### Fixed
 
 - The 1.3.1 release stopped at its macOS test gate (one macOS-only test still expected the old Keychain error wording), so no 1.3.1 installers were published. 1.3.2 carries the same changes, with that test updated; the plain-language errors described under 1.3.1 first ship here.
