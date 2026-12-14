@@ -2,6 +2,12 @@
 
 A running log of finished work, newest first. Each entry says what changed, the commits, the checks run, what was not tested, what is left and what is next.
 
+## 2026-12-14: TAUR grindvakt-bin 2.0.4-1 published
+
+**What changed**: the recipe from the previous entry is on TAUR. `weirdnet_release.py taur 2.0.4 --dry-run` passed (recipe ok, release files match the PKGBUILD's sha256sums, archive with PKGBUILD and .SRCINFO, taurctl account verified; TAUR had 2.0.3-1), then the real run uploaded it to the WeirdBrains org and reported "TAUR has grindvakt-bin 2.0.4-1".
+
+**Commits**: this entry only. **Checks run**: `taurctl info grindvakt-bin` shows version 2.0.4-1 (maintainer m3talsmith). **Not tested**: installing the package on Arch. **What's left**: none for 2.0.4. **Next**: AAAA records; move build_runner, build_web_compilers and lints forward when jaspr allows `build` 5 and the Pages workflow moves to Dart 3.14.
+
 ## 2026-12-14: 2.0.4 published, TAUR recipe bumped
 
 **What changed**: the v2.0.4 release workflow passed on Linux, macOS and Windows and published the release; `weirdnet_release.py assets 2.0.4` reports every installer present (musl tarball, deb, rpm, pkg.tar.zst, SHA256SUMS, macOS arm64 pkg + sha256, Windows MSI + sha256). The site deploy for the release push passed and shows v2.0.4 download links. The TAUR recipe `packaging/arch/grindvakt-bin` is bumped to 2.0.4-1: the tarball sha256 matches the release's SHA256SUMS and the download; LICENSE and README.md sums are unchanged and match the v2.0.4 tag; `.SRCINFO` regenerated; `taur-check 2.0.4` says ready.
