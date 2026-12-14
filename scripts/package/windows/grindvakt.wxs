@@ -39,7 +39,7 @@
           <ServiceInstall Id="svcInstall"
                           Name="Grindvakt"
                           DisplayName="Grindvakt DNS Updater"
-                          Description="Updates DNS A record on a schedule"
+                          Description="Keeps DNS records current on a schedule"
                           Start="demand"
                           Type="ownProcess"
                           ErrorControl="normal"

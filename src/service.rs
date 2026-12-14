@@ -1,4 +1,4 @@
-use crate::config::AppConfig;
+use crate::config::Config;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::fsutil::ensure_dir_0700;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -31,11 +31,7 @@ pub struct ServiceRender {
 }
 
 #[cfg(target_os = "linux")]
-pub fn render_units_with(
-    cfg: &AppConfig,
-    exe_path: &Path,
-    data_dir: &Path,
-) -> Result<ServiceRender> {
+pub fn render_units_with(cfg: &Config, exe_path: &Path, data_dir: &Path) -> Result<ServiceRender> {
     validate_schedule(cfg)?;
     let mut service = String::new();
     let mut timer = String::new();
@@ -47,6 +43,8 @@ pub fn render_units_with(
     service.push_str("After=network-online.target\n");
     service.push_str("\n[Service]\n");
     service.push_str("Type=oneshot\n");
+    // One pass over every record; bounded so a stuck provider can't hold the timer forever.
+    service.push_str("TimeoutStartSec=5min\n");
     // Use absolute path and explicit data dir; no secrets in args.
     service.push_str(&format!(
         "ExecStart={} sync --data-dir={}\n",
@@ -103,7 +101,7 @@ pub struct LaunchdRender {
 
 #[cfg(target_os = "macos")]
 pub fn render_launchd_with(
-    cfg: &AppConfig,
+    cfg: &Config,
     exe_path: &Path,
     data_dir: &Path,
 ) -> Result<LaunchdRender> {
@@ -195,7 +193,7 @@ fn xml_escape(s: &str) -> String {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn validate_schedule(cfg: &AppConfig) -> Result<()> {
+fn validate_schedule(cfg: &Config) -> Result<()> {
     // Forbid newlines and '%' specifiers; basic length check
     if let Some(cal) = &cfg.schedule.calendar
         && (cal.contains('\n') || cal.contains('%') || cal.len() > 256)
@@ -219,7 +217,7 @@ impl InstallUnits {
         Self
     }
     #[cfg(target_os = "linux")]
-    pub async fn install(&self, cfg: &AppConfig, exe_path: &Path, data_dir: &Path) -> Result<()> {
+    pub async fn install(&self, cfg: &Config, exe_path: &Path, data_dir: &Path) -> Result<()> {
         let dir = default_user_unit_dir()?;
         ensure_dir_0700(&dir)?;
         let rendered = render_units_with(cfg, exe_path, data_dir)?;
@@ -234,7 +232,7 @@ impl InstallUnits {
         Ok(())
     }
     #[cfg(target_os = "macos")]
-    pub async fn install(&self, cfg: &AppConfig, exe_path: &Path, data_dir: &Path) -> Result<()> {
+    pub async fn install(&self, cfg: &Config, exe_path: &Path, data_dir: &Path) -> Result<()> {
         let dir = default_launch_agents_dir()?;
         ensure_dir_0700(&dir)?;
         // Ensure logs dir as well
@@ -252,7 +250,7 @@ impl InstallUnits {
         Ok(())
     }
     #[cfg(target_os = "windows")]
-    pub async fn install(&self, cfg: &AppConfig, exe_path: &Path, data_dir: &Path) -> Result<()> {
+    pub async fn install(&self, cfg: &Config, exe_path: &Path, data_dir: &Path) -> Result<()> {
         crate::winservice::validate_schedule_windows(cfg)?;
         crate::winservice::install_service(exe_path, data_dir)?;
         println!("Note: service is manual-start. Use the MSI installer for production deployment.");

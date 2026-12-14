@@ -1,15 +1,13 @@
-use grindvakt::config::{AppConfig, Schedule};
+use grindvakt::config::{Config, Schedule};
 use grindvakt::schedule::validate_schedule_windows;
 
-fn cfg_with(calendar: Option<&str>, interval: Option<u64>) -> AppConfig {
-    AppConfig {
-        record: Default::default(),
-        cname: None,
+fn cfg_with(calendar: Option<&str>, interval: Option<u64>) -> Config {
+    Config {
         schedule: Schedule {
             calendar: calendar.map(|s| s.to_string()),
             interval_secs: interval,
         },
-        ..AppConfig::default()
+        ..Config::default()
     }
 }
 
@@ -49,7 +47,7 @@ fn invalid_calendar_newline_percent_too_long() {
 
 #[test]
 fn invalid_neither_set() {
-    let mut cfg = AppConfig::default();
+    let mut cfg = Config::default();
     cfg.schedule.calendar = None;
     cfg.schedule.interval_secs = None;
     assert!(validate_schedule_windows(&cfg).is_err());

@@ -1,22 +1,21 @@
-use crate::config::{self, AppConfig, ConfigPaths, Provider, RecordType};
-use crate::ip::PublicIpConsensus;
+use crate::config::{self, Config, ConfigPaths, Provider, RecordEntry, RecordType};
+use crate::records::{self, AtProvider};
 use crate::service::InstallUnits;
-use crate::sync::{SyncMode, sync_cname, sync_record};
+use crate::sync::{SyncMode, run_sync};
 use crate::vault::{
-    ChangePasswordFlow, CredentialEnrollment, RecoverFlow, VaultInitFlow,
-    set_provider_token_interactive, tokens_status_interactive,
-    unlock_token_for_provider_interactive,
+    ChangePasswordFlow, CredentialEnrollment, RecoverFlow, UnlockContext, VaultInitFlow,
+    set_provider_tokens_interactive, tokens_status_interactive, unlock_tokens_interactive,
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use clap::{Args as ClapArgs, Parser, Subcommand};
+use std::io::{BufRead, IsTerminal, Write};
 use std::path::PathBuf;
-use tracing::info;
 
 #[derive(Parser, Debug)]
 #[command(
     name = "grindvakt",
     version,
-    about = "User-mode DNS updater for DNSimple"
+    about = "Keeps your DNS records pointing at this computer (DNSimple and DigitalOcean)"
 )]
 pub struct Args {
     #[command(subcommand)]
@@ -32,8 +31,18 @@ pub enum Command {
     },
     /// Interactively create initial config and encrypted vault
     Init(Init),
-    /// Sync the A record to the current public IPv4, or the CNAME record to its configured target (idempotent). Never writes with --dry-run
+    /// Sync every record: A records to this computer's public IPv4, CNAMEs to their targets (idempotent). Never writes with --dry-run. Exit code 0: all fine; 1: some records need attention; 2: nothing could run
     Sync(Sync),
+    /// Add, remove or list the DNS records Grindvakt keeps current
+    Record {
+        #[command(subcommand)]
+        cmd: RecordCmd,
+    },
+    /// Settings file maintenance
+    Config {
+        #[command(subcommand)]
+        cmd: ConfigCmd,
+    },
     /// Use 24-word recovery phrase to reset password (rewrap DEK, no token change)
     Recover(Recover),
     /// Change password using current password (rewrap DEK)
@@ -86,10 +95,10 @@ impl Init {
             config::read_config(&p)
                 .context("Grindvakt could not read the settings file given with --from.")?
         } else {
-            AppConfig::default()
+            Config::default()
         };
         if self.sandbox {
-            cfg.sandbox = true;
+            cfg.providers.get_mut(Provider::Dnsimple).sandbox = true;
         }
 
         VaultInitFlow::new(&paths, cfg).run_interactive().await
@@ -106,52 +115,267 @@ pub struct Sync {
     /// Force using only password-unlocked vault; fail if unattended credential is required/missing
     #[arg(long)]
     pub no_unattended: bool,
+    /// Sync only this record (full name, or the name relative to its zone). Repeat for more
+    #[arg(long = "only", value_name = "NAME")]
+    pub only: Vec<String>,
 }
 
 impl Sync {
-    pub async fn run(self) -> Result<()> {
+    /// Runs one pass and returns the exit code: 0 when every record is fine, 1 when some need
+    /// attention. An error means nothing could run (exit code 2).
+    pub async fn run(self) -> Result<u8> {
         let paths = ConfigPaths::resolve(self.common.data_dir.as_deref())?;
         let cfg = config::load_or_init_config(&paths)
             .context("Grindvakt could not load its settings.")?;
-        // Prevent concurrent runs (service/manual overlap)
-        let _lock =
-            crate::lock::SingleInstanceLock::acquire(&format!("sync-{}", cfg.record_fqdn()))?;
-
-        let ctx = crate::vault::UnlockContext {
+        let specs = cfg
+            .select(&self.only)
+            .context("Grindvakt could not choose which records to sync.")?;
+        if specs.is_empty() {
+            bail!(
+                "There are no records in {} yet. Add one with: grindvakt record add <name>",
+                paths.config_file.display()
+            );
+        }
+        // One run per data dir at a time (service and manual runs).
+        let _lock = crate::lock::SingleInstanceLock::acquire_data_dir(&paths.data_dir)?;
+        let ctx = UnlockContext {
             paths: &paths,
             allow_unattended: !self.no_unattended,
         };
-        let token = unlock_token_for_provider_interactive(ctx, cfg.provider).await?;
-        // Check the provider settings before asking the network for the public IP.
-        crate::provider::build_active_provider(&cfg, &token)?;
+        let tokens = unlock_tokens_interactive(ctx, &Config::providers_used(&specs)).await?;
         let mode = if self.dry_run {
             SyncMode::DryRun
         } else {
             SyncMode::Apply
         };
-        match cfg.record {
-            RecordType::A => {
-                let consensus = PublicIpConsensus::default();
-                let ip = consensus
-                    .resolve()
-                    .await
-                    .context("Grindvakt could not find this computer's public IPv4 address.")?;
-                let outcome = sync_record(&cfg, &token, ip, mode).await.with_context(|| {
-                    format!(
-                        "Grindvakt could not update the A record for {}.",
-                        cfg.record_fqdn()
-                    )
-                })?;
-                info!("{outcome}");
+        let report = run_sync(&cfg, &specs, tokens, mode).await;
+        println!("{report}");
+        Ok(report.exit_code())
+    }
+}
+
+#[derive(Subcommand, Debug)]
+pub enum RecordCmd {
+    /// Add a record to config.toml (an A record unless --type cname, --target or --link)
+    Add(RecordAdd),
+    /// Remove a record from config.toml; with --delete-at-provider also delete it at the DNS provider
+    Remove(RecordRemove),
+    /// List the configured records
+    List(RecordList),
+}
+
+impl RecordCmd {
+    pub async fn run(self) -> Result<()> {
+        match self {
+            RecordCmd::Add(c) => c.run().await,
+            RecordCmd::Remove(c) => c.run().await,
+            RecordCmd::List(c) => c.run(),
+        }
+    }
+}
+
+#[derive(ClapArgs, Debug)]
+pub struct RecordAdd {
+    #[command(flatten)]
+    pub common: Common,
+    /// Record name: '@' for the zone apex, a label such as 'www', or a full name
+    pub name: String,
+    /// a or cname (cname when --target or --link is given)
+    #[arg(long = "type", value_name = "TYPE")]
+    pub record_type: Option<RecordType>,
+    /// CNAME target host name
+    #[arg(long, conflicts_with = "link")]
+    pub target: Option<String>,
+    /// CNAME target as a weirdnet-<app>://<name>/<path> link
+    #[arg(long)]
+    pub link: Option<String>,
+    /// Zone, when it differs from the default
+    #[arg(long)]
+    pub zone: Option<String>,
+    /// Provider, when it differs from the default
+    #[arg(long)]
+    pub provider: Option<Provider>,
+    /// TTL in seconds, when it differs from the default
+    #[arg(long)]
+    pub ttl: Option<u32>,
+    /// Show the record that would be added without saving it
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+impl RecordAdd {
+    pub async fn run(self) -> Result<()> {
+        let paths = ConfigPaths::resolve(self.common.data_dir.as_deref())?;
+        let mut cfg = config::load_or_init_config(&paths)?;
+        let kind = match (self.record_type, &self.target, &self.link) {
+            (Some(RecordType::A), Some(_), _) | (Some(RecordType::A), _, Some(_)) => {
+                bail!(
+                    "An A record has no target; leave out --target and --link, or use --type cname."
+                )
             }
-            RecordType::Cname => {
-                let outcome = sync_cname(&cfg, &token, mode).await.with_context(|| {
-                    format!(
-                        "Grindvakt could not update the CNAME record for {}.",
-                        cfg.record_fqdn()
-                    )
-                })?;
-                info!("{outcome}");
+            (Some(t), _, _) => t,
+            (None, None, None) => RecordType::A,
+            _ => RecordType::Cname,
+        };
+        let mut entry = RecordEntry::a(self.name.trim());
+        entry.record_type = kind;
+        entry.target = self.target;
+        entry.weirdnet_link = self.link;
+        entry.zone = self.zone;
+        entry.provider = self.provider;
+        entry.ttl = self.ttl;
+        if kind == RecordType::Cname && entry.target.is_none() && entry.weirdnet_link.is_none() {
+            if !std::io::stdin().is_terminal() {
+                bail!("A CNAME record needs --target <host> or --link <weirdnet link>.");
+            }
+            crate::vault::prompt_cname_content(&mut entry)?;
+        }
+        let content = entry.content_text();
+        let spec = records::add(&mut cfg, entry)?;
+        let line = format!(
+            "{} {} -> {} ({}, ttl {})",
+            spec.kind(),
+            spec.fqdn,
+            content,
+            spec.provider,
+            spec.ttl
+        );
+        if self.dry_run {
+            println!("Dry run: would add {line}. Nothing was saved.");
+            return Ok(());
+        }
+        config::write_config_edit(&paths, &cfg)?;
+        println!("Added {line}.");
+        if let Some(missing) = missing_token_hint(&paths, spec.provider) {
+            println!("{missing}");
+        }
+        Ok(())
+    }
+}
+
+/// A reminder when a record uses a provider other than the ones already in use (its token may
+/// not be in the vault yet). Reading the vault needs the password, so this only hints.
+fn missing_token_hint(paths: &ConfigPaths, p: Provider) -> Option<String> {
+    let cfg = config::load_or_init_config(paths).ok()?;
+    let specs = cfg.specs().ok()?;
+    let others = specs.iter().filter(|s| s.provider == p).count();
+    (others == 1).then(|| {
+        format!(
+            "This is the first record using {p}. If its token is not in the vault yet, add it with: grindvakt provider token set {}",
+            p.as_str()
+        )
+    })
+}
+
+#[derive(ClapArgs, Debug)]
+pub struct RecordRemove {
+    #[command(flatten)]
+    pub common: Common,
+    /// The record's full name, or its name relative to the zone
+    pub name: String,
+    /// Also delete the record at the DNS provider (asks first unless --yes)
+    #[arg(long)]
+    pub delete_at_provider: bool,
+    /// Do not ask before deleting at the provider
+    #[arg(long, requires = "delete_at_provider")]
+    pub yes: bool,
+    /// Show what would be removed without changing anything
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+impl RecordRemove {
+    pub async fn run(self) -> Result<()> {
+        let paths = ConfigPaths::resolve(self.common.data_dir.as_deref())?;
+        let mut cfg = config::load_or_init_config(&paths)?;
+        let index = cfg
+            .find(&self.name)
+            .context("Grindvakt did not remove a record.")?;
+        let kind = cfg.specs()?[index].provider;
+        let provider = if self.delete_at_provider {
+            let ctx = UnlockContext {
+                paths: &paths,
+                allow_unattended: true,
+            };
+            let (_, token) = unlock_tokens_interactive(ctx, &[kind])
+                .await?
+                .pop()
+                .expect("one provider asked for");
+            let token = token.with_context(|| {
+                format!("Grindvakt cannot delete the record at {kind} without its token.")
+            })?;
+            Some(grindvakt_core::provider::build(&cfg, kind, &token)?)
+        } else {
+            None
+        };
+        let yes = self.yes;
+        let removed = records::remove(&mut cfg, &self.name, provider.as_ref(), self.dry_run, |q| {
+            if yes { Ok(true) } else { confirm(q) }
+        })
+        .await?;
+        let fqdn = &removed.spec.fqdn;
+        let kind = grindvakt_core::provider_label(kind.as_str());
+        let at = match removed.at_provider {
+            AtProvider::NotAsked => format!(
+                "The record at {kind} was not touched; add --delete-at-provider to delete it there too."
+            ),
+            AtProvider::NotFound => {
+                format!("{kind} has no such record, so nothing was deleted there.")
+            }
+            AtProvider::WouldDelete { id } => format!("Would delete record id {id} at {kind}."),
+            AtProvider::Deleted { id } => format!("Deleted record id {id} at {kind}."),
+        };
+        if self.dry_run {
+            println!("Dry run: would remove {fqdn} from config.toml. {at} Nothing was changed.");
+            return Ok(());
+        }
+        config::write_config_edit(&paths, &cfg)?;
+        println!("Removed {fqdn} from config.toml. {at}");
+        Ok(())
+    }
+}
+
+/// Asks a yes/no question on the terminal; anything but y/yes is no. Without a terminal the
+/// answer is no (use --yes).
+fn confirm(question: &str) -> Result<bool> {
+    if !std::io::stdin().is_terminal() {
+        bail!(
+            "Grindvakt needs a yes before deleting at the provider, and there is no terminal to ask on. Add --yes to confirm."
+        );
+    }
+    print!("{question} ");
+    std::io::stdout().flush().ok();
+    let mut line = String::new();
+    std::io::stdin().lock().read_line(&mut line)?;
+    Ok(matches!(
+        line.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes"
+    ))
+}
+
+#[derive(ClapArgs, Debug)]
+pub struct RecordList {
+    #[command(flatten)]
+    pub common: Common,
+    /// Print JSON
+    #[arg(long)]
+    pub json: bool,
+}
+
+impl RecordList {
+    pub fn run(self) -> Result<()> {
+        let paths = ConfigPaths::resolve(self.common.data_dir.as_deref())?;
+        let cfg = config::load_or_init_config(&paths)?;
+        if self.json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&records::list_json(&cfg)?)?
+            );
+        } else if cfg.records.is_empty() {
+            println!("No records yet. Add one with: grindvakt record add <name>");
+        } else {
+            for line in records::list_lines(&cfg)? {
+                println!("{line}");
             }
         }
         Ok(())
@@ -159,13 +383,54 @@ impl Sync {
 }
 
 #[derive(Subcommand, Debug)]
+pub enum ConfigCmd {
+    /// Rewrite a Grindvakt 1.x config.toml in the 2.x [[records]] format (keeps config.toml.v1.bak). Optional: any command that edits the settings does this too
+    Migrate {
+        #[command(flatten)]
+        common: Common,
+        /// Print the new file without saving it
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
+impl ConfigCmd {
+    pub fn run(self) -> Result<()> {
+        match self {
+            ConfigCmd::Migrate { common, dry_run } => {
+                let paths = ConfigPaths::resolve(common.data_dir.as_deref())?;
+                let cfg = config::load_or_init_config(&paths)?;
+                match records::migrated_text(&cfg)? {
+                    None => println!(
+                        "{} is already in the 2.x format; nothing to do.",
+                        paths.config_file.display()
+                    ),
+                    Some(text) if dry_run => {
+                        println!(
+                            "Dry run: {} would become:
+
+{text}",
+                            paths.config_file.display()
+                        )
+                    }
+                    Some(_) => {
+                        config::write_config_edit(&paths, &cfg)?;
+                    }
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+#[derive(Subcommand, Debug)]
 pub enum ProviderCmd {
-    /// Show current active provider
+    /// Show the default provider and any records that use another one
     Current {
         #[command(flatten)]
         common: Common,
     },
-    /// Set the active provider
+    /// Set the default provider (used by every record without its own provider)
     Set {
         #[command(flatten)]
         common: Common,
@@ -186,12 +451,12 @@ pub enum ProviderCmd {
 
 #[derive(Subcommand, Debug)]
 pub enum ProviderTokenCmd {
-    /// Set or replace the token for a provider (stored encrypted in the vault)
+    /// Set or replace provider tokens (stored encrypted in the vault), with one password prompt. With no provider named, asks for every provider the records use
     Set {
         #[command(flatten)]
         common: Common,
-        /// dnsimple or digitalocean
-        provider: Provider,
+        /// dnsimple and/or digitalocean
+        providers: Vec<Provider>,
     },
 }
 
@@ -202,14 +467,20 @@ impl ProviderCmd {
                 let paths = ConfigPaths::resolve(common.data_dir.as_deref())?;
                 let cfg = config::load_or_init_config(&paths)?;
                 println!("{}", cfg.provider);
+                for s in cfg.specs()?.iter().filter(|s| s.provider != cfg.provider) {
+                    println!("  {} uses {}", s.fqdn, s.provider);
+                }
                 Ok(())
             }
             ProviderCmd::Set { common, to } => {
                 let paths = ConfigPaths::resolve(common.data_dir.as_deref())?;
                 let mut cfg = config::load_or_init_config(&paths)?;
                 cfg.provider = to;
-                config::write_config_atomic(&paths, &cfg)?;
-                println!("Active provider set to {}", cfg.provider);
+                config::write_config_edit(&paths, &cfg)?;
+                println!(
+                    "Default provider set to {}. Records with their own provider are unchanged.",
+                    cfg.provider
+                );
                 Ok(())
             }
             ProviderCmd::List { common } => {
@@ -218,7 +489,7 @@ impl ProviderCmd {
                 let cur = config::load_or_init_config(&paths)?.provider;
                 println!(
                     "supported: dnsimple, digitalocean
-current: {}
+default: {}
 tokens: dnsimple = {}, digitalocean = {}",
                     cur,
                     if status.dnsimple { "set" } else { "missing" },
@@ -231,9 +502,21 @@ tokens: dnsimple = {}, digitalocean = {}",
                 Ok(())
             }
             ProviderCmd::Token { cmd } => match cmd {
-                ProviderTokenCmd::Set { common, provider } => {
+                ProviderTokenCmd::Set {
+                    common,
+                    mut providers,
+                } => {
                     let paths = ConfigPaths::resolve(common.data_dir.as_deref())?;
-                    set_provider_token_interactive(&paths, provider).await
+                    if providers.is_empty() {
+                        let cfg = config::load_or_init_config(&paths)?;
+                        providers = Config::providers_used(&cfg.specs()?);
+                        if providers.is_empty() {
+                            providers.push(cfg.provider);
+                        }
+                    }
+                    providers.sort();
+                    providers.dedup();
+                    set_provider_tokens_interactive(&paths, &providers).await
                 }
             },
         }

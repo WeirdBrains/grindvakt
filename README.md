@@ -1,13 +1,14 @@
 ### grindvakt
 
 Secure, user-mode DNS updater for DNSimple and DigitalOcean. Rust CLI with:
-- Public IPv4 discovery via multiple HTTPS sources and consensus
-- Idempotent A record create/update/noop on DNSimple (official crate) and DigitalOcean
-- Or keep a CNAME current instead, pointing at a host name or at a Weirdnet link (`record = "cname"`, see below)
+- Any number of records in one setup: A records kept at your public IPv4 address and CNAMEs pointing at a host name or a Weirdnet link, across several zones, with DigitalOcean and DNSimple records side by side (see "Records" below)
+- Public IPv4 discovery via multiple HTTPS sources and consensus, looked up once per run and only when there are A records
+- Idempotent create/update/noop on DNSimple (official crate) and DigitalOcean, each zone read once per run, and a per-record summary at the end
 - Local encrypted vault under `~/.grindvakt` with password unlock and 24‑word recovery
 - systemd --user oneshot service + configurable timer (no root/system units)
 - macOS launchd per-user agent (no autoload; install via CLI). Apple Silicon Macs only; Intel Macs are not supported
 - Windows service (manual start) with a DPAPI unattended credential
+- One schedule and one service for all records
 
 The DNS engine, vault format and private-file handling live in the
 [grindvakt-core](https://crates.io/crates/grindvakt-core) library
@@ -25,27 +26,69 @@ Quick start (development)
   - Test: `cargo test` (heavy; run locally on a build host per notes below)
   - Cleanup after each run: `rm -rf \"$CARGO_TARGET_DIR\"`
 
-CNAME records and Weirdnet links
-- By default Grindvakt keeps one A record at your public IPv4 address. Set `record = "cname"` in `config.toml` (or answer `cname` to the record type prompt in `grindvakt init`) to keep a CNAME instead; `grindvakt sync` then needs no public IP lookup.
-- The `[cname]` table takes exactly one of `target` (a host name) or `weirdnet_link` (a `weirdnet-<app>://<name>/<path>` resource link, whose `<name>` becomes the CNAME target):
+Records
+- `~/.grindvakt/config.toml` lists the records in `[[records]]` tables. Each has a `name` (`@` for the zone apex, a label such as `www`, or a full name) and a `type` (`a`, the default, or `cname`). `zone`, `provider` and `ttl` are optional per record and fall back to the top-level defaults. Provider settings live in `[providers.dnsimple]` and `[providers.digitalocean]`:
   ```toml
-  zone = "example.net"
-  name = "www"
-  record = "cname"
+  config_version = 2
+  provider = "digitalocean"   # default provider
+  zone = "example.com"        # default zone
+  ttl = 300                   # default TTL
 
-  [cname]
+  [schedule]
+  interval_secs = 300
+
+  [providers.dnsimple]
+  account_id = 12345          # optional
+
+  [[records]]
+  name = "home"               # A record at this computer's public IPv4
+
+  [[records]]
+  name = "www"
+  type = "cname"
+  target = "home.example.com"
+
+  [[records]]
+  name = "site"
+  zone = "example.net"
+  provider = "dnsimple"
+  type = "cname"
   weirdnet_link = "weirdnet-morph://home.example.com/site"
   ```
-- Only resource links on a first-party `weirdnet-<app>` scheme with a full DNS host name are accepted. Invitation (`join/`, `answer/`) links, user ids, IP addresses, ports and the bare `weirdnet://` scheme are refused with an error that never repeats an invitation code. Nothing is looked up: the target is the link's name, re-read on every run, so editing the link retargets the record.
-- A CNAME cannot be at the zone apex and must be the only record at its name; Grindvakt refuses (and changes nothing) when other records are there.
+- Manage them from the CLI (every command takes `--dry-run`):
+  - `grindvakt record add <name> [--type a|cname] [--target <host> | --link <weirdnet link>] [--zone <zone>] [--provider <provider>] [--ttl <secs>]`
+  - `grindvakt record remove <name>` removes it from config.toml only. Add `--delete-at-provider` to delete it at the DNS provider too; Grindvakt shows the record and asks first (`--yes` skips the question). If the provider holds more than one matching record, it lists them and deletes nothing.
+  - `grindvakt record list [--json]`
+- A record name may appear once. A CNAME cannot be at the zone apex and must be the only record at its name; Grindvakt refuses (and changes nothing) when other records are there.
+- CNAME content is exactly one of `target` (a host name) or `weirdnet_link` (a `weirdnet-<app>://<name>/<path>` resource link, whose `<name>` becomes the CNAME target). Only resource links on a first-party `weirdnet-<app>` scheme with a full DNS host name are accepted. Invitation (`join/`, `answer/`) links, user ids, IP addresses, ports and the bare `weirdnet://` scheme are refused with an error that never repeats an invitation code. Nothing is looked up: the target is the link's name, re-read on every run, so editing the link retargets the record.
+- AAAA (IPv6) records are not supported yet.
+
+Upgrading from 1.x
+- A 1.x `config.toml` (one record in top-level `name`/`record`/`[cname]`) keeps working unchanged: `grindvakt sync` reads it and never rewrites it.
+- The first command that edits the settings (`record add`, `record remove`, `provider set`, or `grindvakt config migrate`) rewrites it in the `[[records]]` format above and keeps the original as `config.toml.v1.bak`. `grindvakt config migrate --dry-run` prints the new file without saving it.
+- The vault, the unattended credentials and the service names are unchanged; no need to re-enroll or reinstall the service.
 
 Initialize local config and vault
-- `grindvakt init` (prompts for provider selection, that provider's API token, password, and emits a one-time 24-word recovery phrase — record it securely).
+- `grindvakt init` asks for the default provider, zone, TTL and schedule, then for records one at a time ("Add another record?"), then for one API token per provider your records use, a password, and emits a one-time 24-word recovery phrase — record it securely.
 - Config file: `~/.grindvakt/config.toml`
 - Vault: `~/.grindvakt/vault.json` (encrypted; never edit by hand)
 
-Sync once (no writes)
-- `grindvakt sync --dry-run`
+Sync
+- `grindvakt sync --dry-run` shows what would change without writing anything.
+- `grindvakt sync` unlocks the vault once (password, or the unattended credential) for every provider in use, looks up the public IPv4 address once if there are A records, reads each zone once and writes the records that need it one at a time. A failure in one record does not stop the others. It ends with a summary:
+  ```
+  Public IPv4: 203.0.113.7
+
+    RECORD            TYPE   NOW               AFTER             RESULT
+    home.example.com  A      198.51.100.4      203.0.113.7       updated
+    www.example.com   CNAME  home.example.com  home.example.com  no change
+    site.example.net  CNAME  (none)            home.example.com  created
+
+  All 3 records are fine.
+  ```
+- `--only <name>` (repeatable) syncs just those records.
+- Exit code 0: every record is fine. 1: some records need attention (each is listed with what to do, such as duplicates to delete at the provider or a missing token). 2: nothing could run (bad settings, the vault could not be opened, or every record failed).
+- One run per data directory at a time: the service and a manual `grindvakt sync` never overlap.
 
 Install user service without enabling
 - Print service/agent: `grindvakt service print`
@@ -91,12 +134,12 @@ License
 
 ## Providers
 
-- Show current provider: `grindvakt provider current`
-- Set provider: `grindvakt provider set dnsimple|digitalocean`
+- Show the default provider (and records that use another): `grindvakt provider current`
+- Set the default provider: `grindvakt provider set dnsimple|digitalocean` (records with their own `provider` are unchanged)
 - List providers and token status: `grindvakt provider list` (prompts to unlock vault)
-- Set provider token: `grindvakt provider token set dnsimple|digitalocean`
+- Set provider tokens: `grindvakt provider token set [dnsimple] [digitalocean]` (one password prompt; with no provider named, asks for every provider the records use)
 
-Security: tokens are encrypted in the vault; migrations preserve existing DNSimple tokens. Switching providers retains both tokens. No secrets are printed or stored on argv/env.
+Security: one token per provider, encrypted in the vault; DigitalOcean and DNSimple tokens are kept side by side. No secrets are printed or stored on argv/env.
 
 macOS service (Apple Silicon only)
 - The `.pkg` installs only on Apple Silicon (M1 or later) Macs and refuses Intel Macs.

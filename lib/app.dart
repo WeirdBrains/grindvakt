@@ -48,7 +48,8 @@ class Grindvakt extends StatelessComponent {
               h1([.text('Your vigilant DNS guard')]),
               p([
                 .text(
-                  'Grindvakt keeps your A record updated to your real public IPv4, '
+                  'Grindvakt keeps your DNS records pointing at your real public IPv4, '
+                  'as many A and CNAME records as you like across DigitalOcean and DNSimple, '
                   'secured with an encrypted vault and a 24‑word recovery key. '
                   'Built in Rust. User-mode on Linux (systemd —user), macOS (launchd), '
                   'and Windows (manual-start service).',
@@ -93,9 +94,15 @@ class Grindvakt extends StatelessComponent {
                 'Zero secrets on argv/env/logs.',
           ),
           _feature(
+            'Many records, one setup',
+            'New in 2.0: list any number of A and CNAME records in one config, across zones, '
+                'with DigitalOcean and DNSimple side by side. One password, one schedule, '
+                'and a summary of every record after each sync.',
+          ),
+          _feature(
             'DNSimple and DigitalOcean',
             'Create/update/no‑op A or CNAME records, with pagination and idempotency by default. '
-                'Duplicate records are never guessed at.',
+                'Each zone is read once per run. Duplicate records are never guessed at.',
           ),
           _feature(
             'Errors that say what to do',
@@ -104,7 +111,7 @@ class Grindvakt extends StatelessComponent {
           ),
           _feature(
             'CNAME from a Weirdnet link',
-            'Set record = "cname" and give it a host name or a weirdnet-<app>://<name>/<path> '
+            'Give a CNAME record a host name or a weirdnet-<app>://<name>/<path> '
                 'link: the link\'s name becomes the CNAME target, re-read on every run.',
           ),
           _feature(
@@ -189,44 +196,56 @@ class Grindvakt extends StatelessComponent {
           h2([.text('Setup (systemd —user)')]),
           ol([
             li([
-              .text('Create a seed config (e.g., seed.toml) with your '),
-              code([.text('zone')]),
-              .text(', '),
-              code([.text('name')]),
-              .text(', '),
-              code([.text('ttl')]),
-              .text(', and '),
-              code([.text('[schedule]')]),
-              .text('. Example:'),
+              .text('Run '),
+              code([.text('grindvakt init')]),
+              .text(
+                '. It asks for a default provider, zone, TTL and schedule, then for your records one at a time, '
+                'then for an API token for each provider your records use. The settings land in ',
+              ),
+              code([.text('~/.grindvakt/config.toml')]),
+              .text(':'),
               Component.element(
                 tag: 'pre',
                 children: [
                   Component.element(
                     tag: 'code',
                     children: [
-                      .text('''zone = "example.com"
-name = "@"
+                      .text('''config_version = 2
+provider = "digitalocean"
+zone = "example.com"
 ttl = 300
 
 [schedule]
 interval_secs = 300
+
+[[records]]
+name = "home"
+
+[[records]]
+name = "www"
+type = "cname"
+target = "home.example.com"
+
+[[records]]
+name = "site"
+zone = "example.net"
+provider = "dnsimple"
+type = "cname"
+weirdnet_link = "weirdnet-morph://home.example.com/site"
 '''),
                     ],
                   ),
                 ],
               ),
               p([
-                .text('Replace '),
-                code([.text('example.com')]),
+                .text('Add or remove records later with '),
+                code([
+                  .text('grindvakt record add www --target home.example.com'),
+                ]),
                 .text(' and '),
-                code([.text('name')]),
-                .text(' with your actual domain and label (use '),
-                code([.text('@')]),
-                .text(' for apex). Then run:'),
+                code([.text('grindvakt record remove www')]),
+                .text('. Then run:'),
               ]),
-            ]),
-            li([
-              code([.text('grindvakt init --from seed.toml')]),
             ]),
             li([
               code([.text('grindvakt sync --dry-run')]),
@@ -243,16 +262,8 @@ interval_secs = 300
           ]),
           p([
             .text(
-              'Enrollment is required before enabling the timer. Dry‑run reads your public IP and DNS state but does not write.',
-            ),
-          ]),
-          h3([.text('Errors that say what to do')]),
-          p([
-            .text(
-              'Since 1.3.2 every error reads as plain sentences: what Grindvakt could not do, why, and what to do next. '
-              'When it stops, nothing has been changed. If your provider holds more records than Grindvakt keeps at a name, '
-              'it lists each one by id so you can delete the extra in the provider\'s DNS dashboard, then sync again. '
-              'Grindvakt never deletes records itself. Example:',
+              'Enrollment is required before enabling the timer. Dry‑run reads your public IP and DNS state but does not write. '
+              'One timer syncs every record; a sync ends with a summary like this:',
             ),
           ]),
           Component.element(
@@ -261,54 +272,68 @@ interval_secs = 300
               Component.element(
                 tag: 'code',
                 children: [
-                  .text('''Error: Grindvakt could not update the A record for www.example.com.
+                  .text('''Public IPv4: 203.0.113.7
 
-DigitalOcean has 2 A records for www.example.com, but Grindvakt expects at most 1:
-  - record id 111: 203.0.113.9 (ttl 300)
-  - record id 112: 203.0.113.9 (ttl 300)
-Grindvakt will not choose one to overwrite, because it could replace the wrong record, so it changed nothing.
-To fix it, open the DigitalOcean DNS dashboard, delete the extra A records so only one remain, then run the sync again.
+  RECORD            TYPE   NOW               AFTER             RESULT
+  home.example.com  A      198.51.100.4      203.0.113.7       updated
+  www.example.com   CNAME  home.example.com  home.example.com  no change
+  site.example.net  CNAME  (none)            home.example.com  created
+
+All 3 records are fine.
 '''),
                 ],
               ),
             ],
           ),
-          h3([.text('CNAME instead of A')]),
           p([
-            .text('To keep a CNAME current, add '),
-            code([.text('record = "cname"')]),
-            .text(' and a '),
-            code([.text('[cname]')]),
-            .text(' table with exactly one of '),
+            .text(
+              'The exit code is 0 when every record is fine, 1 when some need attention, and 2 when nothing could run. '
+              'Upgrading from 1.x needs nothing: your old config keeps working, and the first command that edits it '
+              'rewrites it in the new format and keeps the original as config.toml.v1.bak.',
+            ),
+          ]),
+          h3([.text('Errors that say what to do')]),
+          p([
+            .text(
+              'Every error reads as plain sentences: what Grindvakt could not do, why, and what to do next. '
+              'If your provider holds more records than Grindvakt keeps at a name, that record is left unchanged '
+              'and listed by id so you can delete the extra in the provider\'s DNS dashboard, then sync again; '
+              'the other records still sync. Syncing never deletes records. Example:',
+            ),
+          ]),
+          Component.element(
+            tag: 'pre',
+            children: [
+              Component.element(
+                tag: 'code',
+                children: [
+                  .text('''1 of 2 records are fine. 1 needs attention:
+
+  www.example.com (A):
+    DigitalOcean has 2 A records for www.example.com, but Grindvakt expects at most 1:
+      - record id 111: 203.0.113.9 (ttl 300)
+      - record id 112: 203.0.113.9 (ttl 300)
+    Grindvakt will not choose one to overwrite, because it could replace the wrong record, so it changed nothing.
+    To fix it, open the DigitalOcean DNS dashboard, delete the extra A records so only one remains, then run the sync again.
+'''),
+                ],
+              ),
+            ],
+          ),
+          h3([.text('CNAME records')]),
+          p([
+            .text('A record with '),
+            code([.text('type = "cname"')]),
+            .text(' takes exactly one of '),
             code([.text('target')]),
             .text(' (a host name) or '),
             code([.text('weirdnet_link')]),
             .text(
               ' (a Weirdnet resource link whose name becomes the target). '
               'Invitation links, user ids and IP addresses are refused, and a CNAME cannot be at the apex. '
-              'No public IP lookup is made. Example:',
+              'A sync with only CNAME records makes no public IP lookup.',
             ),
           ]),
-          Component.element(
-            tag: 'pre',
-            children: [
-              Component.element(
-                tag: 'code',
-                children: [
-                  .text('''zone = "example.com"
-name = "www"
-record = "cname"
-
-[cname]
-weirdnet_link = "weirdnet-morph://home.example.net/site"
-
-[schedule]
-interval_secs = 300
-'''),
-                ],
-              ),
-            ],
-          ),
         ]),
         section(id: 'security', classes: 'security', [
           h2([.text('Security notes')]),

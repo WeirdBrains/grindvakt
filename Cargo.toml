@@ -3,7 +3,7 @@ name = "grindvakt"
 version = "1.3.2"
 edition = "2024"
 rust-version = "1.99"
-description = "Grindvakt — a user-mode DNS updater for DNSimple with secure local vault and systemd user timer"
+description = "Grindvakt — a user-mode DNS updater for DNSimple and DigitalOcean: many A and CNAME records, a secure local vault and a systemd user timer"
 license = "BSD-3-Clause"
 repository = "https://github.com/WeirdBrains/grindvakt"
 authors = ["WeirdBrains"]
@@ -46,6 +46,7 @@ assets = [
 # this release (lockstep; see docs/RELEASES.md) and always from crates.io.
 grindvakt-core = { version = "=1.3.2", features = ["vault", "standalone", "weirdnet"] }
 anyhow = "1.0"
+serde_json = "1.0"
 tokio = { version = "1.41", features = ["rt-multi-thread", "macros", "time", "fs", "process", "signal", "sync", "io-util"] }
 clap = { version = "4.5", features = ["derive", "env"] }
 directories = "5.0"

@@ -5,7 +5,8 @@ use std::path::{Path, PathBuf};
 use crate::fsutil::{PRIVACY, ensure_dir_0700};
 
 pub use grindvakt_core::config::{
-    AppConfig, CnameConfig, Provider, RecordType, Schedule, normalize_fqdn,
+    Config, ConfigFormat, Provider, ProviderSettings, RecordEntry, RecordSpec, RecordType,
+    Schedule, normalize_fqdn, v1_backup_path,
 };
 
 #[derive(Debug, Clone)]
@@ -78,7 +79,7 @@ pub fn ensure_data_dir(paths: &ConfigPaths) -> Result<()> {
     Ok(())
 }
 
-pub fn load_or_init_config(paths: &ConfigPaths) -> Result<AppConfig> {
+pub fn load_or_init_config(paths: &ConfigPaths) -> Result<Config> {
     if !paths.config_file.exists() {
         bail!(
             "There is no settings file at {}. Run `grindvakt init` to create your settings and vault.",
@@ -88,12 +89,52 @@ pub fn load_or_init_config(paths: &ConfigPaths) -> Result<AppConfig> {
     read_config(&paths.config_file)
 }
 
-pub fn read_config(path: &Path) -> Result<AppConfig> {
-    Ok(AppConfig::load(path)?)
+pub fn read_config(path: &Path) -> Result<Config> {
+    Ok(Config::load(path)?)
 }
 
-pub fn write_config_atomic(paths: &ConfigPaths, cfg: &AppConfig) -> Result<()> {
+/// Writes a brand-new config (init).
+pub fn write_config_atomic(paths: &ConfigPaths, cfg: &Config) -> Result<()> {
     cfg.save_with(&paths.config_file, PRIVACY)
         .context("Grindvakt could not save its settings file.")?;
     Ok(())
+}
+
+/// Saves a config that a command changed. A Grindvakt 1.x file is rewritten in the 2.x
+/// `[[records]]` format; before that, the original is copied to `config.toml.v1.bak` (once; an
+/// existing backup is kept). Returns the backup path when one was written. `sync` never calls
+/// this: only commands that edit the settings do.
+pub fn write_config_edit(paths: &ConfigPaths, cfg: &Config) -> Result<Option<PathBuf>> {
+    cfg.validate()
+        .context("Grindvakt did not save the change because the settings would not be valid.")?;
+    let mut backup = None;
+    if cfg.format == ConfigFormat::V1 && paths.config_file.exists() {
+        let bak = v1_backup_path(&paths.config_file);
+        if !bak.exists() {
+            let original = std::fs::read(&paths.config_file).with_context(|| {
+                format!(
+                    "Grindvakt could not read {} to back it up before rewriting it.",
+                    paths.config_file.display()
+                )
+            })?;
+            grindvakt_core::fs::atomic_write_private_with(&bak, &original, PRIVACY).with_context(
+                || {
+                    format!(
+                        "Grindvakt could not save a backup of the old settings at {}, so it left them unchanged.",
+                        bak.display()
+                    )
+                },
+            )?;
+            backup = Some(bak);
+        }
+    }
+    write_config_atomic(paths, cfg)?;
+    if let Some(b) = &backup {
+        println!(
+            "Rewrote {} in the new [[records]] format; the old file is saved as {}.",
+            paths.config_file.display(),
+            b.display()
+        );
+    }
+    Ok(backup)
 }

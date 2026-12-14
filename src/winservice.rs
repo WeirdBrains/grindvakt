@@ -1,8 +1,7 @@
 #![cfg(target_os = "windows")]
 
-use crate::config::{self, AppConfig, ConfigPaths};
-use crate::ip::PublicIpConsensus;
-use crate::sync::{SyncMode, sync_cname, sync_record};
+use crate::config::{self, Config, ConfigPaths};
+use crate::sync::{SyncMode, run_sync};
 use anyhow::{Context, Result, bail};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -27,7 +26,7 @@ use crate::fsutil::SERVICE_NAME;
 /// running as LocalService can read the vault or the unattended credential.
 const SERVICE_ACCOUNT: &str = r"NT SERVICE\Grindvakt";
 const SERVICE_DISPLAY_NAME: &str = "Grindvakt DNS Updater";
-const SERVICE_DESCRIPTION: &str = "Updates DNS A record on a schedule";
+const SERVICE_DESCRIPTION: &str = "Keeps DNS records current on a schedule";
 
 /// Recovery after a crash, the same as the MSI's `ServiceConfigFailureActions`: restart after
 /// 60 s every time, and forget earlier failures after a day.
@@ -409,7 +408,7 @@ fn sleep_minimum(pair: &Arc<(Mutex<bool>, Condvar)>, dur: Duration) -> Result<bo
 fn do_sync_once_unattended(
     rt: &tokio::runtime::Runtime,
     paths: &ConfigPaths,
-    cfg: &AppConfig,
+    cfg: &Config,
 ) -> Result<()> {
     // Only attempt unattended DPAPI path; no interactive fallback.
     let pd = std::env::var("PROGRAMDATA").unwrap_or_else(|_| r"C:\ProgramData".to_string());
@@ -451,40 +450,41 @@ fn do_sync_once_unattended(
             "The saved service credential is the wrong size. Run grindvakt service enroll-credential again."
         );
     }
-    let token = crate::vault::unlock_provider_with_dek(paths, &dek, cfg.provider)
-        .context("Grindvakt could not unlock the DNS provider token for the service.")?;
-    match cfg.record {
-        crate::config::RecordType::A => {
-            // Resolve public IP and perform sync
-            let consensus = PublicIpConsensus::default();
-            let ip = rt
-                .block_on(async {
-                    tokio::time::timeout(Duration::from_secs(10), consensus.resolve()).await
-                })
-                .context("Finding your public IP address took too long.")??;
-            let outcome = rt
-                .block_on(async {
-                    tokio::time::timeout(
-                        Duration::from_secs(25),
-                        sync_record(cfg, &token, ip, SyncMode::Apply),
-                    )
-                    .await
-                })
-                .context("The DNS update took too long.")??;
-            info!("{outcome}");
-        }
-        crate::config::RecordType::Cname => {
-            let outcome = rt
-                .block_on(async {
-                    tokio::time::timeout(
-                        Duration::from_secs(25),
-                        sync_cname(cfg, &token, SyncMode::Apply),
-                    )
-                    .await
-                })
-                .context("The DNS update took too long.")??;
-            info!("{outcome}");
-        }
+    let specs = cfg
+        .specs()
+        .context("Grindvakt could not read the records in its settings.")?;
+    if specs.is_empty() {
+        bail!(
+            "There are no records in the settings file. Add one with: grindvakt record add <name>"
+        );
+    }
+    let tokens =
+        crate::vault::tokens_with_dek(paths, &dek, &crate::config::Config::providers_used(&specs))
+            .context("Grindvakt could not unlock the DNS provider tokens for the service.")?;
+    // One run per data dir: a manual `grindvakt sync` and the service never overlap.
+    let _lock = crate::lock::SingleInstanceLock::acquire_data_dir(&paths.data_dir)?;
+    // 10 s for the address lookup plus 25 s per zone (each zone is read once, then written
+    // one record at a time).
+    let mut zones: Vec<(crate::config::Provider, &str)> = specs
+        .iter()
+        .map(|s| (s.provider, s.zone.as_str()))
+        .collect();
+    zones.sort();
+    zones.dedup();
+    let budget = Duration::from_secs(10 + 25 * zones.len() as u64);
+    let report = rt
+        .block_on(async {
+            tokio::time::timeout(budget, run_sync(cfg, &specs, tokens, SyncMode::Apply)).await
+        })
+        .context("The DNS update took too long.")?;
+    for r in &report.results {
+        info!("{r}");
+    }
+    let summary = report.to_string();
+    match report.exit_code() {
+        0 => info!("{summary}"),
+        2 => bail!("{summary}"),
+        _ => error!("{summary}"),
     }
     Ok(())
 }

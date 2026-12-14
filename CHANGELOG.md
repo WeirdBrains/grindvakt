@@ -6,6 +6,34 @@ All notable changes to Grindvakt are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Many records in one setup. `config.toml` lists records in `[[records]]` tables, each with a `name` and a `type` (`a` or `cname`, with a `target` or `weirdnet_link`); `zone`, `provider` and `ttl` are optional per record and fall back to the top-level defaults. DigitalOcean and DNSimple records can be mixed, across any number of zones.
+- `grindvakt record add|remove|list`. `remove` only edits config.toml unless `--delete-at-provider` is given; then it shows the record and asks first (`--yes` skips the question), and if the provider holds more than one matching record it lists them and deletes nothing. `list --json` prints JSON.
+- `grindvakt sync --only <name>` (repeatable) syncs just those records.
+- `grindvakt config migrate [--dry-run]` rewrites a 1.x config in the new format (optional; editing commands do it too).
+- After every sync, a summary with one row per record (what it held, what it holds now, and the result) and a list of the records that need attention and what to do.
+- `--dry-run` on every command that changes something.
+
+### Changed (breaking)
+
+- `grindvakt sync` exit codes: 0 when every record is fine, 1 when some records need attention (duplicates at the provider, a missing token, a failed write), 2 when nothing could run (bad settings, the vault could not be opened, or every record failed). 1.x exited 1 for any error.
+- Sync unlocks the vault once for every provider in use (one password prompt, or the unattended credential), looks up the public IPv4 address once and only when there are A records, reads each zone once, and writes records one at a time. A failure in one record does not stop the others.
+- One lock per data directory (`sync.lock`), so the service and a manual sync never overlap; 1.x locked per record name.
+- `grindvakt init` asks for defaults, then records in a loop ("Add another record?"), then a token for each provider the records use. `--from <file>` accepts either config format.
+- `grindvakt provider set` now sets the default provider (records with their own `provider` keep it); `provider current` also lists records that use another provider; `provider token set` takes several providers (or none: every provider in use) with one password prompt.
+- DNSimple settings move to `[providers.dnsimple]` (`account_id`, `sandbox`).
+- The systemd unit gets `TimeoutStartSec=5min`; the Windows service allows 10 s plus 25 s per zone for a pass and logs a line per record and the summary.
+- Uses grindvakt-core 2.0.0.
+
+### Migrating from 1.x
+
+- Nothing to do. A 1.x `config.toml` (top-level `name`, `record`, `[cname]`, `account_id`, `sandbox`) keeps loading as one record, and `sync` (including the service) never rewrites it.
+- The first command that edits the settings (`record add`, `record remove`, `provider set` or `config migrate`) rewrites the file in the `[[records]]` format and saves the original once as `config.toml.v1.bak` next to it.
+- The vault, the unattended credentials (systemd-creds, Keychain, DPAPI), the service and unit names and the data directory are unchanged; no need to re-enroll or reinstall the service.
+- Scripts that treated any non-zero exit as "failed" still work; to tell partial problems from total failure, check for 1 versus 2.
+- AAAA (IPv6) records are not supported yet.
+
 ## [1.3.2] - 2026-12-14
 
 ### Fixed

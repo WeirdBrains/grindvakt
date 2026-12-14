@@ -7,6 +7,7 @@ pub mod fsutil;
 pub mod ip;
 pub mod lock;
 pub mod provider;
+pub mod records;
 pub mod report;
 pub mod schedule;
 pub mod service;

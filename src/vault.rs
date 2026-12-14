@@ -6,12 +6,13 @@
 //! hold the data key for unattended runs.
 
 use crate::config::{
-    AppConfig, CnameConfig, ConfigPaths, Provider, RecordType, normalize_fqdn, write_config_atomic,
+    Config, ConfigPaths, Provider, RecordEntry, RecordType, normalize_fqdn, write_config_atomic,
 };
 #[cfg(target_os = "windows")]
 use crate::fsutil::atomic_write_0600;
 use crate::fsutil::{PRIVACY, ensure_dir_0700};
 use crate::schedule::validate_calendar;
+use crate::sync::ProviderTokens;
 use anyhow::{Context, Result, anyhow, bail};
 use grindvakt_core::config::validate::{is_valid_fqdn, is_valid_record_name};
 use grindvakt_core::vault::{Dek, KdfParams, RecoveryPhrase, Tokens, Vault};
@@ -122,12 +123,14 @@ fn save_vault(path: &Path, vault: &Vault) -> Result<()> {
         .context("Grindvakt could not save the vault file.")
 }
 
-/// Prompts for the password and unwraps the data key.
 /// Asks for a CNAME's content until the core accepts it: a host name, or a
-/// `weirdnet-<app>://<name>/<path>` link (anything with `://`).
-fn prompt_cname_content(seed: Option<&CnameConfig>) -> Result<CnameConfig> {
-    let seed = seed
-        .and_then(|c| c.weirdnet_link.clone().or_else(|| c.target.clone()))
+/// `weirdnet-<app>://<name>/<path>` link (anything with `://`). Sets `target` or
+/// `weirdnet_link` on `entry`.
+pub(crate) fn prompt_cname_content(entry: &mut RecordEntry) -> Result<()> {
+    let seed = entry
+        .weirdnet_link
+        .clone()
+        .or_else(|| entry.target.clone())
         .unwrap_or_default();
     loop {
         let inp = prompt_string_default(
@@ -135,19 +138,29 @@ fn prompt_cname_content(seed: Option<&CnameConfig>) -> Result<CnameConfig> {
             &seed,
         )?;
         let inp = inp.trim().to_string();
-        let mut c = CnameConfig::default();
+        let mut c = RecordEntry {
+            record_type: RecordType::Cname,
+            target: None,
+            weirdnet_link: None,
+            ..entry.clone()
+        };
         if inp.contains("://") {
             c.weirdnet_link = Some(inp);
         } else {
             c.target = Some(inp);
         }
-        match c.source().and_then(|s| s.target()) {
-            Ok(_) => return Ok(c),
-            Err(e) => eprintln!("{e}"),
+        match c.cname_source().map(|s| s.target()) {
+            Some(Ok(_)) => {
+                *entry = c;
+                return Ok(());
+            }
+            Some(Err(e)) => eprintln!("{e}"),
+            None => eprintln!("Enter a host name such as home.example.com, or a Weirdnet link."),
         }
     }
 }
 
+/// Prompts for the password and unwraps the data key.
 fn unlock_with_prompt(vault: &Vault, prompt: &str) -> Result<Dek> {
     let pwd = prompt_secret(prompt)?;
     vault
@@ -157,11 +170,11 @@ fn unlock_with_prompt(vault: &Vault, prompt: &str) -> Result<Dek> {
 
 pub struct VaultInitFlow<'a> {
     paths: &'a ConfigPaths,
-    cfg: AppConfig,
+    cfg: Config,
 }
 
 impl<'a> VaultInitFlow<'a> {
-    pub fn new(paths: &'a ConfigPaths, cfg: AppConfig) -> Self {
+    pub fn new(paths: &'a ConfigPaths, cfg: Config) -> Self {
         Self { paths, cfg }
     }
 
@@ -180,105 +193,17 @@ impl<'a> VaultInitFlow<'a> {
         }
 
         println!("Config path: {}", self.paths.config_file.display());
-        // Collect full config interactively, with current/default values as seeds.
+        println!(
+            "Grindvakt keeps one or more DNS records current. First the defaults every record shares; each record can use its own zone and provider."
+        );
         let mut cfg = self.cfg.clone();
-        // Zone (require a real zone; example.com not allowed)
-        cfg.zone = loop {
-            // If the seed is the placeholder, force explicit entry by omitting the default hint.
-            let seed = if cfg.zone.trim() == "example.com" {
-                ""
-            } else {
-                &cfg.zone
-            };
-            let z = prompt_string_default("DNS zone (e.g., example.com)", seed)?;
-            if !is_valid_fqdn(&z) {
-                eprintln!(
-                    "Zone must be a valid domain (letters, digits, hyphens; labels 1–63; TLD >= 2)."
-                );
-                continue;
-            }
-            break z;
-        };
-        // Name/label
-        cfg.name = loop {
-            let n = prompt_string_default("Record name ('@' for apex, label, or FQDN)", &cfg.name)?;
-            if n.trim().is_empty() {
-                eprintln!("Name cannot be empty.");
-                continue;
-            }
-            if !is_valid_record_name(&cfg.zone, &n) {
-                eprintln!(
-                    "Name must be '@', a relative label (e.g. 'www' or 'home.office'), or a full FQDN."
-                );
-                continue;
-            }
-            break n;
-        };
-        // Record type and, for a CNAME, where its content comes from
-        loop {
-            let seed = cfg.record.to_string();
-            let inp = prompt_string_default("Record type (a|cname)", &seed)?;
-            let t = if inp.trim().is_empty() { seed } else { inp };
-            match t.parse::<RecordType>() {
-                Ok(RecordType::A) => {
-                    cfg.record = RecordType::A;
-                    cfg.cname = None;
-                    break;
-                }
-                Ok(RecordType::Cname) => {
-                    if normalize_fqdn(&cfg.zone, &cfg.name)
-                        .eq_ignore_ascii_case(cfg.zone.trim_end_matches('.'))
-                    {
-                        eprintln!(
-                            "A CNAME cannot be at the zone apex; choose A, or go back and set a name such as 'www'."
-                        );
-                        continue;
-                    }
-                    cfg.record = RecordType::Cname;
-                    cfg.cname = Some(prompt_cname_content(cfg.cname.as_ref())?);
-                    break;
-                }
-                Err(e) => eprintln!("{e}"),
-            }
-        }
-        // TTL
-        cfg.ttl = prompt_u32_default("TTL seconds (>=60)", cfg.ttl, 60)?;
-        // Select provider before DNSimple-only prompts
-        loop {
-            let seed = cfg.provider.to_string(); // lowercase
-            let inp = prompt_string_default("Provider (dnsimple|digitalocean)", &seed)?;
-            let t = inp.trim().to_lowercase();
-            if t.is_empty() {
-                break;
-            }
-            match t.as_str() {
-                "dnsimple" => {
-                    cfg.provider = Provider::Dnsimple;
-                    break;
-                }
-                "digitalocean" => {
-                    cfg.provider = Provider::Digitalocean;
-                    break;
-                }
-                _ => {
-                    eprintln!("Unsupported provider. Choose 'dnsimple' or 'digitalocean'.");
-                    continue;
-                }
-            }
-        }
-        // DNSimple-only prompts
-        if let Provider::Dnsimple = cfg.provider {
-            // Account id (optional) — Enter keeps, '-'/'none' clears, number sets.
-            cfg.account_id = prompt_opt_u64(
-                "DNSimple account id (optional; Enter keeps, '-' to clear)",
-                cfg.account_id,
-            )?;
-            // Sandbox
-            cfg.sandbox = prompt_bool_default("Use DNSimple sandbox?", cfg.sandbox)?;
-        } else {
-            cfg.account_id = None;
-            cfg.sandbox = false;
-        }
+        cfg.provider = prompt_provider("Default provider (dnsimple|digitalocean)", cfg.provider)?;
+        let zone = prompt_zone(
+            "Default DNS zone (e.g., example.com)",
+            cfg.zone.as_deref().unwrap_or(""),
+        )?;
+        cfg.zone = Some(zone);
+        cfg.ttl = prompt_u32_default("Default TTL seconds (>=60)", cfg.ttl, 60)?;
         // Schedule: choose calendar or interval
         let mut interval: u64 = cfg.schedule.interval_secs.unwrap_or(300);
         let had_existing_calendar = cfg.schedule.calendar.is_some();
@@ -326,25 +251,39 @@ impl<'a> VaultInitFlow<'a> {
                 )?;
             }
         }
+        // Records: at least one, then as many as wanted.
+        if !cfg.records.is_empty() {
+            println!("\nRecords from the settings file:");
+            for line in record_lines(&cfg)? {
+                println!("  {line}");
+            }
+        }
+        loop {
+            let more = cfg.records.is_empty() || prompt_bool_default("Add another record?", false)?;
+            if !more {
+                break;
+            }
+            let entry = prompt_record(&cfg)?;
+            if let Err(e) = cfg.add_record(entry) {
+                eprintln!("{e}");
+            }
+        }
+        let used = Config::providers_used(&cfg.specs()?);
+        // DNSimple-only settings, when any record uses DNSimple.
+        if used.contains(&Provider::Dnsimple) {
+            let s = cfg.providers.get_mut(Provider::Dnsimple);
+            s.account_id = prompt_opt_u64(
+                "DNSimple account id (optional; Enter keeps, '-' to clear)",
+                s.account_id,
+            )?;
+            s.sandbox = prompt_bool_default("Use DNSimple sandbox?", s.sandbox)?;
+        }
         // Validate before secrets
         cfg.validate()?;
         println!("\nAbout to write config:");
-        println!("  Zone: {}", cfg.zone);
-        println!("  Name: {}", cfg.name);
-        match (&cfg.cname, cfg.record) {
-            (Some(c), RecordType::Cname) => {
-                println!("  Record: CNAME");
-                if let Some(t) = &c.target {
-                    println!("  Target: {t}");
-                }
-                if let Some(l) = &c.weirdnet_link {
-                    println!("  Weirdnet link: {l}");
-                }
-            }
-            _ => println!("  Record: A (public IPv4)"),
-        }
-        println!("  Provider: {}", cfg.provider);
-        println!("  TTL: {}", cfg.ttl);
+        println!("  Default provider: {}", cfg.provider);
+        println!("  Default zone: {}", cfg.zone.as_deref().unwrap_or("-"));
+        println!("  Default TTL: {}", cfg.ttl);
         println!(
             "  Schedule: {}",
             cfg.schedule
@@ -352,26 +291,31 @@ impl<'a> VaultInitFlow<'a> {
                 .clone()
                 .unwrap_or_else(|| format!("every {}s", cfg.schedule.interval_secs.unwrap_or(0)))
         );
-        if let Provider::Dnsimple = cfg.provider {
+        if used.contains(&Provider::Dnsimple) {
+            let s = cfg.providers.get(Provider::Dnsimple);
             println!(
-                "  Account id: {}",
-                cfg.account_id
+                "  DNSimple account id: {}",
+                s.account_id
                     .map(|n| n.to_string())
                     .unwrap_or_else(|| "auto".to_string())
             );
-            println!("  Sandbox: {}", cfg.sandbox);
+            println!("  DNSimple sandbox: {}", s.sandbox);
+        }
+        println!("  Records:");
+        for line in record_lines(&cfg)? {
+            println!("    {line}");
         }
         let ok = prompt_bool_default("Proceed with these settings?", true)?;
         if !ok {
             bail!("Setup was cancelled, so nothing was saved.");
         }
 
-        // Prompt for token and password
-        let token_prompt = match cfg.provider {
-            Provider::Dnsimple => "Enter DNSimple API token: ",
-            Provider::Digitalocean => "Enter DigitalOcean API token: ",
-        };
-        let token = prompt_secret(token_prompt)?;
+        // One token per provider the records use.
+        let mut tokens = Tokens::default();
+        for p in &used {
+            let token = prompt_secret(token_prompt(*p))?;
+            tokens.set(*p, token);
+        }
         let password = prompt_secret("Set a password to protect your vault: ")?;
         let password_confirm = prompt_secret("Confirm password: ")?;
         if password.expose_secret() != password_confirm.expose_secret() {
@@ -390,8 +334,6 @@ impl<'a> VaultInitFlow<'a> {
             );
         }
 
-        let mut tokens = Tokens::default();
-        tokens.set(cfg.provider, token);
         let vault = Vault::create_with_phrase(&password, &phrase, &tokens, KdfParams::default())?;
 
         // Write config and vault atomically
@@ -463,10 +405,20 @@ pub struct UnlockContext<'a> {
     pub allow_unattended: bool,
 }
 
-pub async fn unlock_token_for_provider_interactive(
+/// Unlocks the vault once (the unattended credential when allowed and present, otherwise the
+/// password) and returns the token of each provider in `providers`. A provider without a token
+/// gets an error of its own; only a vault that cannot be unlocked fails the whole call.
+pub async fn unlock_tokens_interactive(
     ctx: UnlockContext<'_>,
-    provider: Provider,
-) -> Result<SecretString> {
+    providers: &[Provider],
+) -> Result<ProviderTokens> {
+    let (vault, dek) = unlock_vault_interactive(&ctx)?;
+    Ok(tokens_for(&vault, &dek, providers))
+}
+
+/// Unlocks the vault once: the unattended credential when allowed and present, otherwise the
+/// password.
+fn unlock_vault_interactive(ctx: &UnlockContext<'_>) -> Result<(Vault, Dek)> {
     if ctx.allow_unattended
         && let Ok(dir) = std::env::var("CREDENTIALS_DIRECTORY")
     {
@@ -475,7 +427,7 @@ pub async fn unlock_token_for_provider_interactive(
             && let Ok(dek) = std::fs::read(&p)
             && dek.len() == 32
         {
-            return unlock_provider_with_dek(ctx.paths, &dek, provider);
+            return vault_with_dek(ctx.paths, &dek);
         }
     }
     // On macOS, also try Keychain generic password (service=grindvakt, account=grindvakt.dek)
@@ -490,7 +442,7 @@ pub async fn unlock_token_for_provider_interactive(
             match std::fs::read(&p) {
                 Ok(blob) => match crate::winutil::dpapi_unprotect(&blob) {
                     Ok(dek) if dek.len() == 32 => {
-                        return unlock_provider_with_dek(ctx.paths, &dek, provider);
+                        return vault_with_dek(ctx.paths, &dek);
                     }
                     Err(e) => {
                         eprintln!(
@@ -513,7 +465,7 @@ pub async fn unlock_token_for_provider_interactive(
     if ctx.allow_unattended
         && let Some(data) = try_unattended_keychain_dek_scoped(ctx.paths, None)?
     {
-        return unlock_provider_with_dek(ctx.paths, &data, provider);
+        return vault_with_dek(ctx.paths, &data);
     }
     // If unattended was requested under launchd (no TTY), return actionable guidance instead of attempting a prompt.
     #[cfg(target_os = "macos")]
@@ -524,7 +476,25 @@ pub async fn unlock_token_for_provider_interactive(
     }
     let vault = load_vault(&ctx.paths.vault_file)?;
     let dek = unlock_with_prompt(&vault, "Vault password: ")?;
-    token_from(&vault, &dek, provider)
+    Ok((vault, dek))
+}
+
+fn tokens_for(vault: &Vault, dek: &Dek, providers: &[Provider]) -> ProviderTokens {
+    providers
+        .iter()
+        .map(|p| (*p, vault.token(dek, *p)))
+        .collect()
+}
+
+/// The token of each provider in `providers`, with a data key released by an OS credential
+/// store (the Windows service).
+pub fn tokens_with_dek(
+    paths: &ConfigPaths,
+    dek: &[u8],
+    providers: &[Provider],
+) -> Result<ProviderTokens> {
+    let (vault, dek) = vault_with_dek(paths, dek)?;
+    Ok(tokens_for(&vault, &dek, providers))
 }
 
 fn token_from(vault: &Vault, dek: &Dek, provider: Provider) -> Result<SecretString> {
@@ -546,6 +516,12 @@ pub fn unlock_provider_with_dek(
     dek: &[u8],
     provider: Provider,
 ) -> Result<SecretString> {
+    let (vault, dek) = vault_with_dek(paths, dek)?;
+    token_from(&vault, &dek, provider)
+}
+
+/// Opens the vault with a data key released by an OS credential store.
+fn vault_with_dek(paths: &ConfigPaths, dek: &[u8]) -> Result<(Vault, Dek)> {
     let vault = load_vault(&paths.vault_file)?;
     let dek = Dek::from_bytes(dek)?;
     vault.verify_dek(&dek).map_err(|_| {
@@ -553,7 +529,7 @@ pub fn unlock_provider_with_dek(
             "The saved unattended credential does not open the vault; it is probably out of date after a password change. Run `grindvakt service enroll-credential` again."
         )
     })?;
-    token_from(&vault, &dek, provider)
+    Ok((vault, dek))
 }
 
 pub async fn tokens_status_interactive(paths: &ConfigPaths) -> Result<TokenStatus> {
@@ -562,18 +538,123 @@ pub async fn tokens_status_interactive(paths: &ConfigPaths) -> Result<TokenStatu
     Ok(vault.token_status(&dek)?)
 }
 
-pub async fn set_provider_token_interactive(paths: &ConfigPaths, provider: Provider) -> Result<()> {
+/// Sets or replaces the token of each provider in `providers`, with one password prompt.
+pub async fn set_provider_tokens_interactive(
+    paths: &ConfigPaths,
+    providers: &[Provider],
+) -> Result<()> {
     let mut vault = load_vault(&paths.vault_file)?;
     let dek = unlock_with_prompt(&vault, "Vault password: ")?;
-    let label = match provider {
+    for provider in providers {
+        let tok = prompt_secret(token_prompt(*provider))?;
+        vault.set_token(&dek, *provider, tok)?;
+    }
+    save_vault(&paths.vault_file, &vault)?;
+    for provider in providers {
+        println!("Token updated for {provider}");
+    }
+    Ok(())
+}
+
+fn token_prompt(p: Provider) -> &'static str {
+    match p {
         Provider::Dnsimple => "Enter DNSimple API token: ",
         Provider::Digitalocean => "Enter DigitalOcean API token: ",
+    }
+}
+
+/// One line per record: full name, type, content, provider and TTL.
+pub(crate) fn record_lines(cfg: &Config) -> Result<Vec<String>> {
+    Ok(cfg
+        .specs()?
+        .iter()
+        .zip(&cfg.records)
+        .map(|(s, e)| {
+            format!(
+                "{} {} -> {} ({}, ttl {})",
+                s.fqdn,
+                s.kind(),
+                e.content_text(),
+                s.provider,
+                s.ttl
+            )
+        })
+        .collect())
+}
+
+/// Asks for a provider name until it is a supported one; Enter keeps `current`.
+pub(crate) fn prompt_provider(label: &str, current: Provider) -> Result<Provider> {
+    loop {
+        let inp = prompt_string_default(label, current.as_str())?;
+        match inp.parse::<Provider>() {
+            Ok(p) => return Ok(p),
+            Err(_) => eprintln!("Unsupported provider. Choose 'dnsimple' or 'digitalocean'."),
+        }
+    }
+}
+
+/// Asks for a zone until it is a valid domain; the placeholder example.com is never offered.
+pub(crate) fn prompt_zone(label: &str, current: &str) -> Result<String> {
+    let seed = if current.trim() == "example.com" {
+        ""
+    } else {
+        current
     };
-    let tok = prompt_secret(label)?;
-    vault.set_token(&dek, provider, tok)?;
-    save_vault(&paths.vault_file, &vault)?;
-    println!("Token updated for {provider}");
-    Ok(())
+    loop {
+        let z = prompt_string_default(label, seed)?;
+        if is_valid_fqdn(&z) {
+            return Ok(z.trim().trim_end_matches('.').to_string());
+        }
+        eprintln!("Zone must be a valid domain (letters, digits, hyphens; labels 1–63; TLD >= 2).");
+    }
+}
+
+/// Asks for one record: name, type (and a CNAME's content), zone and provider. Zone and
+/// provider are stored only when they differ from the defaults.
+pub(crate) fn prompt_record(cfg: &Config) -> Result<RecordEntry> {
+    let default_zone = cfg.zone.clone().unwrap_or_default();
+    loop {
+        let name = prompt_string_default("Record name ('@' for apex, label, or FQDN)", "")?;
+        if name.trim().is_empty() {
+            eprintln!("Name cannot be empty.");
+            continue;
+        }
+        let zone = prompt_zone("Zone for this record", &default_zone)?;
+        if !is_valid_record_name(&zone, &name) {
+            eprintln!(
+                "Name must be '@', a relative label (e.g. 'www' or 'home.office'), or a full FQDN."
+            );
+            continue;
+        }
+        let mut entry = RecordEntry::a(name.trim());
+        loop {
+            let inp = prompt_string_default("Record type (a|cname)", "a")?;
+            match inp.parse::<RecordType>() {
+                Ok(RecordType::Cname) => {
+                    if normalize_fqdn(&zone, &entry.name)
+                        .eq_ignore_ascii_case(zone.trim_end_matches('.'))
+                    {
+                        eprintln!(
+                            "A CNAME cannot be at the zone apex; choose A, or use a name such as 'www'."
+                        );
+                        continue;
+                    }
+                    prompt_cname_content(&mut entry)?;
+                    break;
+                }
+                Ok(_) => break,
+                Err(e) => eprintln!("{e}"),
+            }
+        }
+        if !zone.eq_ignore_ascii_case(&default_zone) {
+            entry.zone = Some(zone);
+        }
+        let provider = prompt_provider("Provider for this record", cfg.provider)?;
+        if provider != cfg.provider {
+            entry.provider = Some(provider);
+        }
+        return Ok(entry);
+    }
 }
 
 pub struct CredentialEnrollment<'a> {
@@ -584,7 +665,7 @@ impl<'a> CredentialEnrollment<'a> {
         Self { paths }
     }
     #[cfg(target_os = "linux")]
-    pub async fn enroll(&self, _cfg: &AppConfig) -> Result<()> {
+    pub async fn enroll(&self, _cfg: &Config) -> Result<()> {
         let vault = load_vault(&self.paths.vault_file)?;
         let dek = unlock_with_prompt(&vault, "Vault password (to access DEK): ")?;
         // Pipe DEK to systemd-creds --user encrypt --with-key=host+tpm2
@@ -623,7 +704,7 @@ impl<'a> CredentialEnrollment<'a> {
         Ok(())
     }
     #[cfg(target_os = "macos")]
-    pub async fn enroll(&self, _cfg: &AppConfig) -> Result<()> {
+    pub async fn enroll(&self, _cfg: &Config) -> Result<()> {
         let vault = load_vault(&self.paths.vault_file)?;
         let dek = unlock_with_prompt(&vault, "Vault password (to access DEK): ")?;
         // Store using default keychain in production
@@ -636,7 +717,7 @@ impl<'a> CredentialEnrollment<'a> {
         Ok(())
     }
     #[cfg(target_os = "windows")]
-    pub async fn enroll(&self, _cfg: &AppConfig) -> Result<()> {
+    pub async fn enroll(&self, _cfg: &Config) -> Result<()> {
         let vault = load_vault(&self.paths.vault_file)?;
         let dek = unlock_with_prompt(&vault, "Vault password (to access DEK): ")?;
         let blob = crate::winutil::dpapi_protect_machine_scope(dek.as_bytes())?;
@@ -655,7 +736,7 @@ impl<'a> CredentialEnrollment<'a> {
         Ok(())
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-    pub async fn enroll(&self, _cfg: &AppConfig) -> Result<()> {
+    pub async fn enroll(&self, _cfg: &Config) -> Result<()> {
         bail!("Saving an unattended credential is not supported on this operating system.");
     }
 }
@@ -815,6 +896,26 @@ mod tests {
             ),
             "{err}"
         );
+    }
+
+    #[test]
+    fn one_unlock_gives_every_providers_token() {
+        let tmp = TempDir::new().unwrap();
+        let paths = paths_in(tmp.path());
+        let dek = write_vault(&paths, &one(Provider::Dnsimple, "tok_DNS"));
+        let got = tokens_with_dek(
+            &paths,
+            dek.as_bytes(),
+            &[Provider::Dnsimple, Provider::Digitalocean],
+        )
+        .unwrap();
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].1.as_ref().unwrap().expose_secret(), "tok_DNS");
+        assert!(matches!(
+            got[1].1,
+            Err(grindvakt_core::Error::TokenMissing(Provider::Digitalocean))
+        ));
+        assert!(tokens_with_dek(&paths, &[7u8; 32], &[Provider::Dnsimple]).is_err());
     }
 
     #[test]

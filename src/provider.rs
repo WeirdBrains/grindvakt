@@ -1,11 +1,11 @@
 //! DNS providers, from `grindvakt_core::provider`.
-use crate::config::AppConfig;
+use crate::config::{Config, Provider};
 use anyhow::Result;
 use secrecy::SecretString;
 
 pub use grindvakt_core::provider::{AnyProvider, DnsProvider};
 
-/// Builds the provider named in `cfg` (DNSimple or DigitalOcean) with `token`.
-pub fn build_active_provider(cfg: &AppConfig, token: &SecretString) -> Result<AnyProvider> {
-    Ok(grindvakt_core::provider::build(cfg, token)?)
+/// Builds a client for provider `kind` with `token` and the config's settings for it.
+pub fn build_provider(cfg: &Config, kind: Provider, token: &SecretString) -> Result<AnyProvider> {
+    Ok(grindvakt_core::provider::build(cfg, kind, token)?)
 }

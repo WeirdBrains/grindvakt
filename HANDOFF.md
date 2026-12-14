@@ -2,6 +2,26 @@
 
 A running log of finished work, newest first. Each entry says what changed, the commits, the checks run, what was not tested, what is left and what is next.
 
+## 2026-12-14: 2.0.0, many records in one setup
+
+**What changed**
+
+- `config.toml` holds any number of records in `[[records]]` (name, `type` a|cname, `target` or `weirdnet_link`, optional `zone`/`provider`/`ttl` over the top-level defaults), with DigitalOcean and DNSimple mixed; DNSimple settings in `[providers.dnsimple]`. Built on grindvakt-core 2.0.0 (`Config`, `sync_all`).
+- `sync`: one vault unlock for every provider in use (`unlock_tokens_interactive`, or `tokens_with_dek` for the Windows service), one IPv4 lookup only when there are A records, each zone read once, per-record writes, a per-record summary, exit codes 0/1/2 (`main.rs` maps sync errors to 2, other commands' errors to 1), `--only <name>` (repeatable), and a data-dir lock (`sync.lock`) shared with the Windows service.
+- New `record add|remove|list` and `config migrate` (logic in `src/records.rs`). `remove --delete-at-provider` confirms first (`--yes` skips), deletes at the provider, then edits config.toml; duplicates at the provider: lists them, deletes nothing. `--dry-run` on all of them.
+- 1.x configs load unchanged; `config::write_config_edit` (used only by editing commands: record add/remove, provider set, config migrate) saves `config.toml.v1.bak` once before writing the 2.x format. `sync` never writes the config.
+- `init` asks defaults, then records in a loop, then a token per provider used; `provider token set` takes several providers with one password prompt; `provider set` sets the default.
+- systemd unit gains `TimeoutStartSec=5min`; Windows service: 10 s + 25 s per zone budget, logs each record and the summary; MSI service description "Keeps DNS records current on a schedule".
+- Docs: README (Records, Upgrading from 1.x, Sync summary and exit codes), `docs/PROVIDERS.md`, `docs/IMPLEMENTATION_NOTES.md`, CHANGELOG with a migration note. Site: "Many records, one setup" card, a 2.x config example and sample summary in Setup, the duplicate example as it appears in the summary ("so only one remains"), CNAME section rewritten for `type = "cname"`.
+
+**Commits**: the 2.0 work and this entry in one commit, then `release: v2.0.0` (tag v2.0.0), same push.
+
+**Checks run**: fmt; clippy -D warnings (all features, all targets) on Linux, on the Windows VM (`cargo clippy` and `cargo test --all-features`, all passing) and on macOS (clippy -D warnings, plus the `service_render_macos`, `schedule_wait` and `sync_mock` tests); the full test suite on Linux; the release script's checks. `tests/sync_mock.rs` was rewritten (16 tests, wiremock DigitalOcean + DNSimple): a mixed-provider pass, a missing token failing only its provider's records (exit 1), nothing able to run (exit 2), duplicates needing attention, `--only` skipping the IP lookup for CNAMEs, dry run with no writes, a Weirdnet link CNAME, invitation links refused, `record add` duplicates, `record remove` (config only, dry run, declined, confirmed delete at DigitalOcean, duplicates at DNSimple), 1.x load without rewrite and backup-once on edit, `config migrate` text, `record list --json`. Grepped the `cfg(target_os)` tests for changed strings (macOS keychain tests keep using `unlock_provider_with_dek`, which is unchanged; the macOS service render tests now build `Config`). A CLI smoke run against a temp data dir covered record add/list/remove, config migrate, the backup, and sync exit 2 without a vault.
+
+**Not tested**: live DigitalOcean and DNSimple; the interactive `init` prompts end to end (no TTY here); the Windows service and macOS launchd agent running a real pass; the macOS Keychain tests (not run on the live Mac to avoid Keychain prompts; the release workflow's macOS gate compiles them).
+
+**What's left**: AAAA records (the core has the hook). **Next**: watch the release workflow, `assets 2.0.0`, TAUR grindvakt-bin 2.0.0-1, check the Pages deploy.
+
 ## 2026-12-14: site shows the 1.3.2 error messages
 
 **What changed**: the site (`lib/app.dart`) gains an "Errors that say what to do" feature card and an install-section paragraph with an example of the duplicate-record message and how to fix it. The version and download links were already 1.3.2 (the release script sets `appVersion`). No new release: since v1.3.2 main has only the TAUR recipe and HANDOFF changes, and grindvakt-core only a HANDOFF formatting fix.

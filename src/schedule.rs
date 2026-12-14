@@ -2,13 +2,13 @@
 //! systemd and launchd timers on Linux and macOS, and this module's wait logic in the
 //! Windows service.
 
-use crate::config::AppConfig;
+use crate::config::Config;
 use anyhow::{Result, bail};
 use std::time::Duration;
 
 /// The Windows service supports intervals of at least 60 s and the calendars `hourly`,
 /// `daily` and `*:0/10`; anything else is refused (fail closed).
-pub fn validate_schedule_windows(cfg: &AppConfig) -> Result<()> {
+pub fn validate_schedule_windows(cfg: &Config) -> Result<()> {
     // Enforce mutual exclusion and raw calendar validation first.
     let cal_opt = cfg.schedule.calendar.as_ref();
     let int_opt = cfg.schedule.interval_secs;
@@ -45,7 +45,7 @@ pub fn validate_schedule_windows(cfg: &AppConfig) -> Result<()> {
 }
 /// How long to wait before the next run: the interval (at least 60 s), or until the next
 /// `hourly`, `daily` or `*:0/10` boundary in local time.
-pub fn compute_wait(now: std::time::SystemTime, cfg: &AppConfig) -> Result<Duration> {
+pub fn compute_wait(now: std::time::SystemTime, cfg: &Config) -> Result<Duration> {
     if let Some(secs) = cfg.schedule.interval_secs {
         return Ok(Duration::from_secs(secs.max(60)));
     }
@@ -102,7 +102,7 @@ pub fn compute_wait(now: std::time::SystemTime, cfg: &AppConfig) -> Result<Durat
 /// calendar schedules (so a run that ends inside the boundary minute cannot repeat it), none for
 /// intervals, whose wait already starts after the run. Runs are `interval_secs` apart, not
 /// `interval_secs + 60`.
-pub fn post_run_guard(cfg: &AppConfig) -> Duration {
+pub fn post_run_guard(cfg: &Config) -> Duration {
     if cfg.schedule.calendar.is_some() {
         Duration::from_secs(60)
     } else {
